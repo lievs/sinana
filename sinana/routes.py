@@ -1173,6 +1173,141 @@ def counterparties():
     )
 
 
+@main.route("/reports/settlements")
+@manager_required
+def settlements_report():
+    today = date.today()
+    try:
+        date_from = date.fromisoformat(request.args.get("date_from") or today.replace(day=1).isoformat())
+        date_to = date.fromisoformat(request.args.get("date_to") or today.isoformat())
+    except ValueError:
+        date_from, date_to = today.replace(day=1), today
+    if date_from > date_to:
+        date_from, date_to = date_to, date_from
+
+    selected_id = request.args.get("counterparty_id", type=int)
+    counterparties_query = Counterparty.query.order_by(Counterparty.name)
+    if selected_id:
+        counterparties_query = counterparties_query.filter(Counterparty.id == selected_id)
+    counterparties_rows = counterparties_query.all()
+    selected_counterparty = db.session.get(Counterparty, selected_id) if selected_id else None
+    ids = [row.id for row in counterparties_rows]
+    start_at = datetime.combine(date_from, datetime.min.time())
+    end_at = datetime.combine(date_to + timedelta(days=1), datetime.min.time())
+
+    orders_by_counterparty = {}
+    returns_by_counterparty = {}
+    transactions_by_counterparty = {}
+    points_by_counterparty = {}
+    if ids:
+        orders_by_counterparty = dict(
+            db.session.query(Customer.counterparty_id, func.coalesce(func.sum(Order.total_amount), 0))
+            .join(Order, Order.customer_id == Customer.id)
+            .filter(
+                Customer.counterparty_id.in_(ids),
+                Order.status != "cancelled",
+                Order.created_at >= start_at,
+                Order.created_at < end_at,
+            )
+            .group_by(Customer.counterparty_id)
+            .all()
+        )
+        returns_by_counterparty = dict(
+            db.session.query(SalesReturn.counterparty_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
+            .filter(
+                SalesReturn.counterparty_id.in_(ids),
+                SalesReturn.created_at >= start_at,
+                SalesReturn.created_at < end_at,
+            )
+            .group_by(SalesReturn.counterparty_id)
+            .all()
+        )
+        transaction_rows = (
+            db.session.query(
+                ReceivableTransaction.counterparty_id,
+                ReceivableTransaction.transaction_type,
+                func.coalesce(func.sum(ReceivableTransaction.amount), 0),
+            )
+            .filter(
+                ReceivableTransaction.counterparty_id.in_(ids),
+                ReceivableTransaction.transaction_date >= date_from,
+                ReceivableTransaction.transaction_date <= date_to,
+            )
+            .group_by(ReceivableTransaction.counterparty_id, ReceivableTransaction.transaction_type)
+            .all()
+        )
+        transactions_by_counterparty = {(row[0], row[1]): row[2] for row in transaction_rows}
+        points_by_counterparty = dict(
+            db.session.query(Customer.counterparty_id, func.count(Customer.id))
+            .filter(Customer.counterparty_id.in_(ids), Customer.is_active.is_(True))
+            .group_by(Customer.counterparty_id)
+            .all()
+        )
+
+    report_rows = [{
+        "counterparty": row,
+        "orders": orders_by_counterparty.get(row.id, Decimal("0")),
+        "returns": returns_by_counterparty.get(row.id, Decimal("0")),
+        "payments": transactions_by_counterparty.get((row.id, "payment"), Decimal("0")),
+        "money_refunds": transactions_by_counterparty.get((row.id, "refund"), Decimal("0")),
+        "points": points_by_counterparty.get(row.id, 0),
+    } for row in counterparties_rows]
+
+    details = []
+    if selected_counterparty:
+        orders_rows = (
+            Order.query.join(Customer, Order.customer_id == Customer.id)
+            .filter(
+                Customer.counterparty_id == selected_counterparty.id,
+                Order.status != "cancelled",
+                Order.created_at >= start_at,
+                Order.created_at < end_at,
+            ).all()
+        )
+        for row in orders_rows:
+            details.append({"when": row.created_at, "kind": "Заказ", "document": row.number, "debit": row.total_amount, "credit": Decimal("0"), "note": row.customer.name})
+        returns_rows = SalesReturn.query.filter(
+            SalesReturn.counterparty_id == selected_counterparty.id,
+            SalesReturn.created_at >= start_at,
+            SalesReturn.created_at < end_at,
+        ).all()
+        for row in returns_rows:
+            details.append({"when": row.created_at, "kind": "Возврат товара", "document": row.number, "debit": Decimal("0"), "credit": row.total_amount, "note": row.reason or "—"})
+        payment_rows = ReceivableTransaction.query.filter(
+            ReceivableTransaction.counterparty_id == selected_counterparty.id,
+            ReceivableTransaction.transaction_date >= date_from,
+            ReceivableTransaction.transaction_date <= date_to,
+        ).all()
+        for row in payment_rows:
+            is_payment = row.transaction_type == "payment"
+            details.append({
+                "when": datetime.combine(row.transaction_date, datetime.min.time()),
+                "kind": "Оплата клиента" if is_payment else "Возврат денег",
+                "document": "—",
+                "debit": Decimal("0") if is_payment else row.amount,
+                "credit": row.amount if is_payment else Decimal("0"),
+                "note": row.note or "—",
+            })
+        details.sort(key=lambda row: row["when"], reverse=True)
+
+    totals = {
+        "debt": sum((Decimal(row["counterparty"].debt or 0) for row in report_rows), Decimal("0")),
+        "orders": sum((Decimal(row["orders"] or 0) for row in report_rows), Decimal("0")),
+        "returns": sum((Decimal(row["returns"] or 0) for row in report_rows), Decimal("0")),
+        "payments": sum((Decimal(row["payments"] or 0) for row in report_rows), Decimal("0")),
+    }
+    return render_template(
+        "settlements_report.html",
+        counterparties=Counterparty.query.order_by(Counterparty.name).all(),
+        rows=report_rows,
+        details=details,
+        totals=totals,
+        selected_counterparty=selected_counterparty,
+        date_from=date_from,
+        date_to=date_to,
+    )
+
+
 @main.route("/counterparties/<int:counterparty_id>/terms", methods=["POST"])
 @manager_required
 def counterparty_terms(counterparty_id):

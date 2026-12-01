@@ -7,3 +7,5 @@
 .debt-values{display:flex;gap:28px;flex-wrap:wrap}.debt-values>div{min-width:150px}@media(max-width:700px){.debt-values{gap:12px}}
 .muted-row{opacity:.58}
 .product-catalog{padding:0;overflow:hidden}.product-search{display:block;padding:16px 16px 10px;font-weight:700}.product-search input{display:block;width:100%;margin-top:5px;padding:12px;border:1px solid var(--line);border-radius:9px}.product-catalog [data-product-empty]{padding:0 16px 16px;color:var(--muted)}[data-product-row][hidden]{display:none}
+.report-filters{display:grid;grid-template-columns:170px 170px minmax(240px,1fr) auto;gap:12px;align-items:end;margin-bottom:16px}.report-filters label{font-weight:700}.report-filters input,.report-filters select{display:block;width:100%;margin-top:5px;padding:11px;border:1px solid var(--line);border-radius:9px;background:#fff}@media(max-width:760px){.report-filters{grid-template-columns:1fr 1fr}.report-filters label:nth-child(3),.report-filters button{grid-column:1/-1}}
+[data-order-row][hidden]{display:none}[data-order-empty]{color:var(--muted)}

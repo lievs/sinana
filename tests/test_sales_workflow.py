@@ -94,6 +94,7 @@ def test_product_template_and_cost_are_manager_only(tmp_path):
     assert client.get("/products").status_code == 403
     assert client.get("/products/template").status_code == 403
     assert client.get("/recipes").status_code == 403
+    assert client.get("/reports/settlements").status_code == 403
     assert "Себестоимость" not in client.get("/mobile").get_data(as_text=True)
 
 
@@ -257,6 +258,9 @@ def test_representative_order_and_payment_add_points_to_route(tmp_path):
     assert "Список заказов" in order_list.get_data(as_text=True)
     assert "Точка заказа" in order_list.get_data(as_text=True)
     assert "Оформить возврат" in order_list.get_data(as_text=True)
+    assert "Поиск по торговой точке" in order_list.get_data(as_text=True)
+    assert "data-order-query" in order_list.get_data(as_text=True)
+    assert 'data-order-search="Точка заказа  ул Заказа"' in order_list.get_data(as_text=True)
     with app.app_context():
         rep = User.query.filter_by(username="rep").one()
         order_visit_id = Visit.query.filter_by(
@@ -308,7 +312,7 @@ def test_all_role_pages_render(tmp_path):
     seed(app)
     client = app.test_client()
     login(client, "boss")
-    for path in ["/", "/orders", "/customers", "/routes", "/tracking", "/products", "/team", "/settings", "/mobile?rep_id=2", "/erp", "/counterparties", "/warehouses", "/price-types", "/recipes", "/production", "/returns"]:
+    for path in ["/", "/orders", "/customers", "/routes", "/tracking", "/products", "/team", "/settings", "/mobile?rep_id=2", "/erp", "/counterparties", "/reports/settlements", "/warehouses", "/price-types", "/recipes", "/production", "/returns"]:
         response = client.get(path)
         assert response.status_code == 200, path
 
@@ -459,6 +463,14 @@ def test_manual_product_and_counterparty_receivables(tmp_path):
         assert counterparty.price_type_id == price_type_id
         assert float(counterparty.debt) == 500
         assert ReceivableTransaction.query.count() == 2
+    report = client.get(f"/reports/settlements?counterparty_id={counterparty_id}")
+    assert report.status_code == 200
+    report_page = report.get_data(as_text=True)
+    assert "Взаиморасчёты с контрагентами" in report_page
+    assert "Клиент с отсрочкой" in report_page
+    assert "Оплата клиента" in report_page
+    assert "Возврат денег" in report_page
+    assert "600.00 ₽" in report_page
 
 
 def test_point_pricing_gram_recipe_and_representative_return(tmp_path):

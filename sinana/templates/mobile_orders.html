@@ -3,15 +3,17 @@
 {% block content %}
 <div class="mobile-shell">
   <div class="heading"><div><small>МОИ ПРОДАЖИ</small><h1>Список заказов</h1><p>Выберите заказ, чтобы оформить возврат.</p></div><a class="button" href="{{ url_for('main.order_customer_select') }}">Новый заказ</a></div>
-  <section class="card">
+  <section class="card" data-order-filter>
+    <label class="product-search">Поиск по торговой точке<input type="search" data-order-query autocomplete="off" placeholder="Введите часть названия, города или адреса"></label>
     {% for order in orders %}
-      <div class="list-row">
+      <div class="list-row" data-order-row data-order-search="{{ order.customer.name }} {{ order.customer.locality or '' }} {{ order.customer.address }}">
         <div><b>{{ order.number }}</b><small>{{ order.customer.name }} · {{ order.created_at.strftime('%d.%m.%Y %H:%M') }} · {{ order.total_amount }} ₽</small></div>
         {% if order.customer.counterparty %}<a class="button" href="{{ url_for('main.mobile_return_new', order_id=order.id) }}">Оформить возврат</a>{% else %}<small>Для возврата нужен контрагент</small>{% endif %}
       </div>
     {% else %}
       <div class="empty"><h2>Заказов пока нет</h2><p>После создания заказа он появится в этом списке.</p></div>
     {% endfor %}
+    <p data-order-empty hidden>По вашему запросу заказы не найдены.</p>
   </section>
 </div>
 {% endblock %}

@@ -120,3 +120,20 @@ document.querySelectorAll("[data-product-filter]").forEach(form => {
     if (empty) empty.hidden = visible !== 0;
   });
 });
+
+document.querySelectorAll("[data-order-filter]").forEach(container => {
+  const query = container.querySelector("[data-order-query]");
+  const rows = [...container.querySelectorAll("[data-order-row]")];
+  const empty = container.querySelector("[data-order-empty]");
+  const normalize = value => value.toLocaleLowerCase("ru-RU").replaceAll("ё", "е").trim();
+  query?.addEventListener("input", () => {
+    const needle = normalize(query.value);
+    let visible = 0;
+    rows.forEach(row => {
+      const matches = normalize(row.dataset.orderSearch || "").includes(needle);
+      row.hidden = !matches;
+      if (matches) visible += 1;
+    });
+    if (empty) empty.hidden = visible !== 0;
+  });
+});
