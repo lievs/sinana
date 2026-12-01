@@ -1374,7 +1374,6 @@ def mobile_return_new(order_id):
     if not order.customer.counterparty:
         flash("Для возврата привяжите торговую точку к контрагенту", "danger")
         return redirect(url_for("main.mobile_orders"))
-    warehouses_rows = Warehouse.query.filter_by(is_active=True).order_by(Warehouse.name).all()
     returned_rows = (
         db.session.query(SalesReturnItem.product_id, func.coalesce(func.sum(SalesReturnItem.quantity), 0))
         .join(SalesReturn)
@@ -1385,7 +1384,14 @@ def mobile_return_new(order_id):
     returned = {product_id: quantity for product_id, quantity in returned_rows}
     available = {item.product_id: max(item.quantity - returned.get(item.product_id, 0), 0) for item in order.items}
     if request.method == "POST":
-        warehouse = db.get_or_404(Warehouse, request.form.get("warehouse_id", type=int))
+        warehouse = Warehouse.query.filter_by(is_active=True, warehouse_type="returns").order_by(Warehouse.id).first()
+        if not warehouse:
+            warehouse = Warehouse.query.filter_by(is_active=True, warehouse_type="finished").order_by(Warehouse.id).first()
+        if not warehouse:
+            warehouse = Warehouse.query.filter_by(is_active=True).order_by(Warehouse.id).first()
+        if not warehouse:
+            flash("Для оформления возврата руководителю нужно создать активный склад", "danger")
+            return redirect(url_for("main.mobile_return_new", order_id=order.id))
         selected, total = [], Decimal("0")
         for item in order.items:
             quantity = decimal_value(request.form.get(f"qty_{item.id}"))
@@ -1415,7 +1421,7 @@ def mobile_return_new(order_id):
             db.session.commit()
             flash(f"Возврат {sales_return.number} оформлен и передан руководителю", "success")
             return redirect(url_for("main.mobile_orders"))
-    return render_template("mobile_return.html", order=order, warehouses=warehouses_rows, available=available)
+    return render_template("mobile_return.html", order=order, available=available)
 
 
 @main.route("/returns", methods=["GET", "POST"])

@@ -531,8 +531,11 @@ def test_point_pricing_gram_recipe_and_representative_return(tmp_path):
         order = Order.query.filter_by(customer_id=customer_id).order_by(Order.id.desc()).first()
         assert float(order.items[0].price) == 900
         order_id, order_item_id = order.id, order.items[0].id
+    return_page = client.get(f"/mobile/returns/new/{order_id}").get_data(as_text=True)
+    assert "Склад возврата" not in return_page
+    assert 'name="warehouse_id"' not in return_page
     response = client.post(f"/mobile/returns/new/{order_id}", data={
-        "csrf_token": "token", "warehouse_id": str(target_id),
+        "csrf_token": "token",
         f"qty_{order_item_id}": "1", "reason": "Повреждение",
     })
     assert response.status_code == 302
@@ -540,3 +543,4 @@ def test_point_pricing_gram_recipe_and_representative_return(tmp_path):
         sales_return = SalesReturn.query.filter_by(order_id=order_id).one()
         assert float(sales_return.items[0].quantity) == 1
         assert float(sales_return.total_amount) == 900
+        assert sales_return.warehouse_id == target_id
