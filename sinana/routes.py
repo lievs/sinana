@@ -167,6 +167,28 @@ def can_manage_visit(visit):
     return current_user.is_manager or visit.representative_id == current_user.id
 
 
+def ensure_today_visit(customer_id, representative_id):
+    visit = Visit.query.filter_by(
+        customer_id=customer_id,
+        representative_id=representative_id,
+        visit_date=date.today(),
+    ).first()
+    if visit:
+        return visit
+    last_sequence = db.session.query(func.coalesce(func.max(Visit.sequence), 0)).filter_by(
+        representative_id=representative_id,
+        visit_date=date.today(),
+    ).scalar()
+    visit = Visit(
+        visit_date=date.today(),
+        sequence=int(last_sequence or 0) + 1,
+        customer_id=customer_id,
+        representative_id=representative_id,
+    )
+    db.session.add(visit)
+    return visit
+
+
 @main.route("/sw.js")
 def service_worker():
     response = send_from_directory(current_app.static_folder, "sw.js")
@@ -243,9 +265,8 @@ def mobile():
     visits = Visit.query.filter_by(visit_date=date.today(), representative_id=rep.id).order_by(Visit.sequence).all()
     day_start = datetime.combine(date.today(), datetime.min.time())
     orders = Order.query.filter(Order.representative_id == rep.id, Order.created_at >= day_start).all()
-    customers = Customer.query.filter_by(is_active=True).order_by(Customer.locality, Customer.name).all()
     recent_orders = Order.query.filter_by(representative_id=rep.id).filter(Order.status != "cancelled").order_by(Order.created_at.desc()).limit(30).all()
-    return render_template("mobile.html", representative=rep, visits=visits, orders=orders, customers=customers, recent_orders=recent_orders, photo_required=bool_setting("photo_required", True), is_own_route=rep.id == current_user.id)
+    return render_template("mobile.html", representative=rep, visits=visits, orders=orders, recent_orders=recent_orders, photo_required=bool_setting("photo_required", True), is_own_route=rep.id == current_user.id)
 
 
 @main.route("/gps/ping", methods=["POST"])
@@ -358,13 +379,57 @@ def order_new(customer_id):
             db.session.flush()
             for product, qty, price in selected:
                 db.session.add(OrderItem(order_id=order.id, product_id=product.id, quantity=qty, price=price))
-            visit = Visit.query.filter_by(customer_id=customer.id, representative_id=current_user.id, visit_date=date.today()).first()
-            if visit:
-                visit.result = "order"
+            visit = ensure_today_visit(customer.id, current_user.id)
+            visit.result = "order"
             db.session.commit()
             flash(f"Заказ {number} создан и ожидает передачи в 1С", "success")
             return redirect(url_for("main.mobile"))
-    return render_template("order_form.html", customer=customer, products=products, prices=prices)
+    debt = customer.counterparty.debt if customer.counterparty else customer.debt
+    return render_template("order_form.html", customer=customer, products=products, prices=prices, debt=debt)
+
+
+@main.route("/orders/new", methods=["GET", "POST"])
+@login_required
+def order_customer_select():
+    customers = Customer.query.filter_by(is_active=True).order_by(Customer.locality, Customer.name).all()
+    if request.method == "POST":
+        customer = db.session.get(Customer, request.form.get("customer_id", type=int))
+        if not customer or not customer.is_active:
+            flash("Выберите торговую точку", "danger")
+        else:
+            return redirect(url_for("main.order_new", customer_id=customer.id))
+    return render_template("order_customer_select.html", customers=customers)
+
+
+@main.route("/customers/<int:customer_id>/payment", methods=["POST"])
+@login_required
+def customer_payment(customer_id):
+    customer = db.get_or_404(Customer, customer_id)
+    if not customer.is_active:
+        abort(404)
+    counterparty = customer.counterparty
+    amount = max(decimal_value(request.form.get("amount")), 0)
+    if not counterparty:
+        flash("Для приёма оплаты сначала привяжите к точке контрагента", "danger")
+        return redirect(url_for("main.order_new", customer_id=customer.id))
+    if amount <= 0:
+        flash("Укажите положительную сумму оплаты", "danger")
+        return redirect(url_for("main.order_new", customer_id=customer.id))
+    counterparty.debt = Decimal(counterparty.debt or 0) - amount
+    transaction = ReceivableTransaction(
+        counterparty_id=counterparty.id,
+        transaction_type="payment",
+        amount=amount,
+        transaction_date=date.today(),
+        note=(request.form.get("note") or "").strip() or f"Оплата через точку «{customer.name}»",
+        balance_after=counterparty.debt,
+        created_by_id=current_user.id,
+    )
+    db.session.add(transaction)
+    ensure_today_visit(customer.id, current_user.id)
+    db.session.commit()
+    flash(f"Получена оплата {amount} ₽. Остаток долга: {counterparty.debt} ₽", "success")
+    return redirect(url_for("main.mobile"))
 
 
 @main.route("/orders")

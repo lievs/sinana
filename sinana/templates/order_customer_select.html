@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Новый заказ — SINANA{% endblock %}
+{% block content %}
+<div class="mobile-shell">
+  <div class="heading"><div><small>ПРОДАЖИ</small><h1>Новый заказ</h1><p>Выберите торговую точку. Далее можно оформить заказ или только принять оплату долга.</p></div></div>
+  <article class="card">
+    <form method="post" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Торговая точка<select name="customer_id" required><option value="">Выберите точку</option>{% for customer in customers %}<option value="{{ customer.id }}">{{ customer.name }}{% if customer.locality %} · {{ customer.locality }}{% endif %} · долг {{ customer.counterparty.debt if customer.counterparty else customer.debt }} ₽</option>{% endfor %}</select></label>
+      <button class="primary">Продолжить</button>
+    </form>
+  </article>
+</div>
+{% endblock %}

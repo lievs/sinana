@@ -1,3 +1,22 @@
-{% extends "base.html" %}{% block title %}Новый заказ — SINANA{% endblock %}{% block content %}
-{% set selected_price_type = customer.price_type or (customer.counterparty.price_type if customer.counterparty else none) %}<div class="mobile-shell"><div class="heading"><div><small>КАТАЛОГ ПРОДУКЦИИ</small><h1>{{ customer.name }}</h1><p>{{ customer.address }}{% if selected_price_type %} · цены «{{ selected_price_type.name }}»{% else %} · базовые цены{% endif %}</p></div></div><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><section class="card table-wrap"><table><thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th><th>Количество</th></tr></thead><tbody>{% for product in products %}<tr><td><b>{{ product.name }}</b><small>{{ product.barcode }} · {{ product.unit }}</small></td><td>{{ product.stock_qty }} {{ product.unit }}</td><td>{{ prices[product.id] }} ₽</td><td><input class="qty" type="number" name="qty_{{ product.id }}" min="0" step="{{ '1' if product.unit == 'шт' else '0.001' }}" value="0"></td></tr>{% else %}<tr><td colspan="4">Номенклатура не загружена.</td></tr>{% endfor %}</tbody></table></section><button class="finish-route">Создать заказ</button></form></div>
+{% extends "base.html" %}
+{% block title %}Новый заказ — SINANA{% endblock %}
+{% block content %}
+{% set selected_price_type = customer.price_type or (customer.counterparty.price_type if customer.counterparty else none) %}
+<div class="mobile-shell">
+  <div class="heading"><div><small>КАТАЛОГ ПРОДУКЦИИ</small><h1>{{ customer.name }}</h1><p>{{ customer.address }}{% if selected_price_type %} · цены «{{ selected_price_type.name }}»{% else %} · базовые цены{% endif %}</p></div></div>
+  <section class="card debt-card">
+    <div><span>Дебиторская задолженность</span><strong>{{ debt }} ₽</strong>{% if customer.counterparty %}<small>{{ customer.counterparty.name }}</small>{% else %}<small>Контрагент не привязан — приём оплаты недоступен</small>{% endif %}</div>
+    {% if customer.counterparty %}<form method="post" action="{{ url_for('main.customer_payment', customer_id=customer.id) }}" class="payment-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Получено, ₽<input type="number" name="amount" min="0.01" step="0.01" required></label>
+      <label>Комментарий<input name="note" placeholder="Наличные, перевод…"></label>
+      <button class="primary">Забрать долг без заказа</button>
+    </form>{% endif %}
+  </section>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <section class="card table-wrap"><table><thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th><th>Количество</th></tr></thead><tbody>{% for product in products %}<tr><td><b>{{ product.name }}</b><small>{{ product.barcode }} · {{ product.unit }}</small></td><td>{{ product.stock_qty }} {{ product.unit }}</td><td>{{ prices[product.id] }} ₽</td><td><input class="qty" type="number" name="qty_{{ product.id }}" min="0" step="{{ '1' if product.unit == 'шт' else '0.001' }}" value="0"></td></tr>{% else %}<tr><td colspan="4">Номенклатура не загружена.</td></tr>{% endfor %}</tbody></table></section>
+    <button class="finish-route">Создать заказ</button>
+  </form>
+</div>
 {% endblock %}
