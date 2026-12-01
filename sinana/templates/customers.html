@@ -21,6 +21,7 @@
             <b>{{ customer.name }}</b>
             <small>{{ customer.locality or 'Населённый пункт не указан' }} · {{ customer.address }}{% if customer.counterparty %} · {{ customer.counterparty.name }}{% endif %}</small>
             {% if customer.contact_person or customer.contact_phone %}<small>ЛПР: {{ customer.contact_person or '—' }}{% if customer.contact_phone %} · {{ customer.contact_phone }}{% endif %}</small>{% endif %}
+            <small>Долг точки: <b>{{ customer.debt }} ₽</b>{% if customer.counterparty %} · контрагент всего: <b>{{ customer.counterparty.debt }} ₽</b>{% endif %}</small>
           </div>
           <span class="pill">{{ 'GPS сохранён' if customer.latitude is not none else 'GPS ожидается' }}</span>
         </div>

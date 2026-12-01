@@ -5,13 +5,13 @@
 <div class="mobile-shell">
   <div class="heading"><div><small>КАТАЛОГ ПРОДУКЦИИ</small><h1>{{ customer.name }}</h1><p>{{ customer.address }}{% if selected_price_type %} · цены «{{ selected_price_type.name }}»{% else %} · базовые цены{% endif %}</p></div></div>
   <section class="card debt-card">
-    <div><span>Дебиторская задолженность</span><strong>{{ debt }} ₽</strong>{% if customer.counterparty %}<small>{{ customer.counterparty.name }}</small>{% else %}<small>Контрагент не привязан — приём оплаты недоступен</small>{% endif %}</div>
-    {% if customer.counterparty %}<form method="post" action="{{ url_for('main.customer_payment', customer_id=customer.id) }}" class="payment-form">
+    <div class="debt-values"><div><span>Долг торговой точки</span><strong>{{ point_debt }} ₽</strong></div>{% if customer.counterparty %}<div><span>Общий долг контрагента</span><strong>{{ counterparty_debt }} ₽</strong><small>{{ customer.counterparty.name }}</small></div>{% else %}<small>Контрагент не привязан — приём оплаты недоступен</small>{% endif %}</div>
+    {% if customer.counterparty and point_debt > 0 %}<form method="post" action="{{ url_for('main.customer_payment', customer_id=customer.id) }}" class="payment-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Получено, ₽<input type="number" name="amount" min="0.01" step="0.01" required></label>
+      <label>Получено, ₽<input type="number" name="amount" min="0.01" max="{{ point_debt }}" step="0.01" required></label>
       <label>Комментарий<input name="note" placeholder="Наличные, перевод…"></label>
       <button class="primary">Забрать долг без заказа</button>
-    </form>{% endif %}
+    </form>{% elif customer.counterparty %}<small>У этой точки нет задолженности для приёма оплаты.</small>{% endif %}
   </section>
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

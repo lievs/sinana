@@ -86,3 +86,20 @@ document.querySelectorAll("[data-address-form]").forEach(form => {
     if (!form.contains(event.target)) form.querySelectorAll(".suggestions").forEach(list => list.replaceChildren());
   });
 });
+
+document.querySelectorAll("[data-customer-filter]").forEach(form => {
+  const query = form.querySelector("[data-customer-query]");
+  const rows = [...form.querySelectorAll("[data-customer-row]")];
+  const empty = form.querySelector("[data-customer-empty]");
+  const normalize = value => value.toLocaleLowerCase("ru-RU").replaceAll("ё", "е").trim();
+  query?.addEventListener("input", () => {
+    const needle = normalize(query.value);
+    let visible = 0;
+    rows.forEach(row => {
+      const matches = normalize(row.dataset.customerSearch || "").includes(needle);
+      row.hidden = !matches;
+      if (matches) visible += 1;
+    });
+    if (empty) empty.hidden = visible !== 0;
+  });
+});

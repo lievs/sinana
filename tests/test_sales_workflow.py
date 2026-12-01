@@ -192,8 +192,8 @@ def test_representative_order_and_payment_add_points_to_route(tmp_path):
     seed(app)
     with app.app_context():
         counterparty = Counterparty(name="Клиент с долгом", debt=1000)
-        order_customer = Customer(name="Точка заказа", address="ул Заказа", counterparty=counterparty)
-        payment_customer = Customer(name="Точка оплаты", address="ул Оплаты", counterparty=counterparty)
+        order_customer = Customer(name="Точка заказа", address="ул Заказа", counterparty=counterparty, debt=250)
+        payment_customer = Customer(name="Точка оплаты", address="ул Оплаты", counterparty=counterparty, debt=400)
         product = Product(barcode="SALE-1", name="Товар", price=150, stock_qty=10)
         db.session.add_all([counterparty, order_customer, payment_customer, product])
         db.session.commit()
@@ -206,12 +206,17 @@ def test_representative_order_and_payment_add_points_to_route(tmp_path):
     assert "Новый заказ" in mobile_page
     selector = client.get("/orders/new")
     assert selector.status_code == 200
-    assert "Точка заказа" in selector.get_data(as_text=True)
+    selector_page = selector.get_data(as_text=True)
+    assert "Точка заказа" in selector_page
+    assert "data-customer-query" in selector_page
+    assert "Поиск торговой точки" in selector_page
     response = client.post("/orders/new", data={"csrf_token": "token", "customer_id": str(order_customer_id)})
     assert response.status_code == 302
     assert response.headers["Location"].endswith(f"/orders/new/{order_customer_id}")
     order_page = client.get(f"/orders/new/{order_customer_id}").get_data(as_text=True)
-    assert "Дебиторская задолженность" in order_page
+    assert "Долг торговой точки" in order_page
+    assert "Общий долг контрагента" in order_page
+    assert "250" in order_page
     assert "1000" in order_page
     response = client.post(
         f"/orders/new/{order_customer_id}",
@@ -234,6 +239,7 @@ def test_representative_order_and_payment_add_points_to_route(tmp_path):
         assert payment_customer_id in route_customer_ids
         assert Order.query.filter_by(customer_id=order_customer_id, representative_id=rep.id).count() == 1
         assert float(db.session.get(Counterparty, counterparty_id).debt) == 700
+        assert float(db.session.get(Customer, payment_customer_id).debt) == 100
         transaction = ReceivableTransaction.query.filter_by(counterparty_id=counterparty_id).one()
         assert transaction.transaction_type == "payment"
         assert transaction.note == "Наличные"

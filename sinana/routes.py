@@ -384,8 +384,14 @@ def order_new(customer_id):
             db.session.commit()
             flash(f"Заказ {number} создан и ожидает передачи в 1С", "success")
             return redirect(url_for("main.mobile"))
-    debt = customer.counterparty.debt if customer.counterparty else customer.debt
-    return render_template("order_form.html", customer=customer, products=products, prices=prices, debt=debt)
+    return render_template(
+        "order_form.html",
+        customer=customer,
+        products=products,
+        prices=prices,
+        point_debt=customer.debt,
+        counterparty_debt=customer.counterparty.debt if customer.counterparty else None,
+    )
 
 
 @main.route("/orders/new", methods=["GET", "POST"])
@@ -415,6 +421,11 @@ def customer_payment(customer_id):
     if amount <= 0:
         flash("Укажите положительную сумму оплаты", "danger")
         return redirect(url_for("main.order_new", customer_id=customer.id))
+    point_debt = Decimal(customer.debt or 0)
+    if amount > point_debt:
+        flash(f"Сумма оплаты не может превышать долг точки: {point_debt} ₽", "danger")
+        return redirect(url_for("main.order_new", customer_id=customer.id))
+    customer.debt = point_debt - amount
     counterparty.debt = Decimal(counterparty.debt or 0) - amount
     transaction = ReceivableTransaction(
         counterparty_id=counterparty.id,
@@ -428,7 +439,7 @@ def customer_payment(customer_id):
     db.session.add(transaction)
     ensure_today_visit(customer.id, current_user.id)
     db.session.commit()
-    flash(f"Получена оплата {amount} ₽. Остаток долга: {counterparty.debt} ₽", "success")
+    flash(f"Получена оплата {amount} ₽. Долг точки: {customer.debt} ₽, общий долг контрагента: {counterparty.debt} ₽", "success")
     return redirect(url_for("main.mobile"))
 
 
@@ -593,6 +604,7 @@ def update_customer_from_form(customer):
     customer.address = address
     customer.contact_person = (request.form.get("contact_person") or "").strip() or None
     customer.contact_phone = (request.form.get("contact_phone") or "").strip() or None
+    customer.debt = max(decimal_value(request.form.get("debt")), 0)
     customer.counterparty_id = counterparty.id if counterparty else None
     customer.price_type_id = price_type_id
     customer.assigned_rep_id = None

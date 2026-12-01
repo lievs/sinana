@@ -22,6 +22,7 @@
 <label>Контрагент
   <select name="counterparty_id"><option value="">Без привязки</option>{% for row in counterparties %}<option value="{{ row.id }}" {% if record and record.counterparty_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select>
 </label>
+<label>Дебиторская задолженность точки, ₽<input type="number" name="debt" min="0" step="0.01" value="{{ record.debt if record else 0 }}"><small>Отдельный долг именно этой торговой точки.</small></label>
 <details class="inline-create"><summary>Создать нового контрагента вместе с точкой</summary><div class="form-grid"><label>Название<input name="new_counterparty_name"></label><label>ИНН<input name="new_counterparty_tax_id" inputmode="numeric"></label></div></details>
 <label>Тип цен<select name="price_type_id"><option value="">Тип контрагента / базовая цена</option>{% for row in price_types %}<option value="{{ row.id }}" {% if record and record.price_type_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
 <input type="hidden" name="fias_id" value="{{ (record.fias_id or '') if record else '' }}" data-address-role="fias_id">

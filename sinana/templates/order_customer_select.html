@@ -4,9 +4,17 @@
 <div class="mobile-shell">
   <div class="heading"><div><small>ПРОДАЖИ</small><h1>Новый заказ</h1><p>Выберите торговую точку. Далее можно оформить заказ или только принять оплату долга.</p></div></div>
   <article class="card">
-    <form method="post" class="stack">
+    <form method="post" class="stack" data-customer-filter>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Торговая точка<select name="customer_id" required><option value="">Выберите точку</option>{% for customer in customers %}<option value="{{ customer.id }}">{{ customer.name }}{% if customer.locality %} · {{ customer.locality }}{% endif %} · долг {{ customer.counterparty.debt if customer.counterparty else customer.debt }} ₽</option>{% endfor %}</select></label>
+      <label>Поиск торговой точки<input type="search" data-customer-query autocomplete="off" placeholder="Введите часть названия, города или адреса"></label>
+      <div class="customer-choice-list">
+        {% for customer in customers %}<label class="customer-choice" data-customer-row data-customer-search="{{ customer.name }} {{ customer.locality or '' }} {{ customer.address }} {{ customer.counterparty.name if customer.counterparty else '' }}">
+          <input type="radio" name="customer_id" value="{{ customer.id }}" required>
+          <span><b>{{ customer.name }}</b><small>{{ customer.locality or '' }}{% if customer.locality %} · {% endif %}{{ customer.address }}</small></span>
+          <strong>Точка: {{ customer.debt }} ₽{% if customer.counterparty %}<small>Контрагент: {{ customer.counterparty.debt }} ₽</small>{% endif %}</strong>
+        </label>{% else %}<small>Активных торговых точек пока нет.</small>{% endfor %}
+      </div>
+      <p data-customer-empty hidden>По вашему запросу торговые точки не найдены.</p>
       <button class="primary">Продолжить</button>
     </form>
   </article>
