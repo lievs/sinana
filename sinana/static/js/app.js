@@ -18,3 +18,59 @@ installButtons().forEach(button => button.addEventListener("click", async () => 
 document.getElementById("menu-toggle")?.addEventListener("click", () => document.body.classList.toggle("menu-open"));
 document.querySelectorAll(".sidebar a").forEach(link => link.addEventListener("click", () => document.body.classList.remove("menu-open")));
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js", {scope: "/"}));
+
+document.querySelectorAll("[data-address-form]").forEach(form => {
+  const field = role => form.querySelector(`[data-address-role="${role}"]`);
+  const endpoint = form.dataset.suggestionsUrl;
+  let timer;
+
+  const applySuggestion = item => {
+    if (item.region) field("region").value = item.region;
+    if (item.locality) field("locality").value = item.locality;
+    if (item.address) field("address").value = item.address;
+    ["latitude", "longitude", "fias_id", "kladr_id"].forEach(role => {
+      if (item[role] !== null && item[role] !== undefined && item[role] !== "") field(role).value = item[role];
+    });
+  };
+
+  const load = async (input, exact = false) => {
+    const role = input.dataset.addressRole;
+    const raw = input.value.trim();
+    const query = role === "address" ? `${field("locality").value} ${raw}`.trim() : raw;
+    const list = form.querySelector(`[data-suggestions-for="${role}"]`);
+    if (query.length < 2) { list.replaceChildren(); return []; }
+    const params = new URLSearchParams({q: query, kind: role, region: field("region").value});
+    if (exact) params.set("exact", "1");
+    const response = await fetch(`${endpoint}?${params}`);
+    if (!response.ok) return [];
+    return (await response.json()).items || [];
+  };
+
+  [field("locality"), field("address")].forEach(input => input?.addEventListener("input", () => {
+    ["latitude", "longitude", "fias_id", "kladr_id"].forEach(role => field(role).value = "");
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const list = form.querySelector(`[data-suggestions-for="${input.dataset.addressRole}"]`);
+      const items = await load(input);
+      list.replaceChildren(...items.map(item => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = item.value;
+        button.addEventListener("click", async () => {
+          applySuggestion(item);
+          list.replaceChildren();
+          if (input.dataset.addressRole === "address") {
+            input.value = item.value;
+            const exact = await load(input, true);
+            applySuggestion(exact[0] || item);
+          }
+        });
+        return button;
+      }));
+    }, 250);
+  }));
+
+  document.addEventListener("click", event => {
+    if (!form.contains(event.target)) form.querySelectorAll(".suggestions").forEach(list => list.replaceChildren());
+  });
+});

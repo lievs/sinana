@@ -13,7 +13,8 @@
       <div class="form-grid">
         <label>Единица<select name="unit" required><option value="г">граммы</option><option value="кг">килограммы</option><option value="шт" selected>штуки</option></select></label>
         <label>Тип<select name="product_type"><option value="finished">Готовая продукция</option><option value="raw">Сырьё</option><option value="semi_finished">Полуфабрикат</option><option value="packaging">Упаковка</option></select></label>
-        <label>Цена, ₽<input type="number" name="price" min="0" step="0.01" value="0"></label>
+        <label>Базовая цена, ₽<input type="number" name="base_price" min="0" step="0.01" value="0" required></label>
+        <label>Оптовая цена, ₽<input type="number" name="wholesale_price" min="0" step="0.01" value="0" required></label>
         <label>Себестоимость, ₽<input type="number" name="calculated_cost" min="0" step="0.0001" value="0"></label>
         <label>Срок годности, дней<input type="number" name="shelf_life_days" min="0" step="1"></label>
       </div>
@@ -21,10 +22,10 @@
     </form>
   </article>
   <article class="card import-box">
-    <div><h2>Загрузка из Excel</h2><p>Колонки: <b>Штрихкод</b>, <b>Наименование</b>; дополнительно Цена, Себестоимость, Единица и Тип.</p></div>
+    <div><h2>Загрузка из Excel</h2><p>Колонки: <b>Штрихкод</b>, <b>Наименование</b>; дополнительно Базовая цена, Оптовая цена, Себестоимость, Единица и Тип.</p></div>
     <form method="post" enctype="multipart/form-data" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="file" name="file" accept=".xlsx" required><button class="primary">Загрузить</button></form>
   </article>
 </section>
 {% if last_sync %}<p class="sync-note">Последний обмен: {{ last_sync.source }} · {{ last_sync.items_count }} позиций · {{ last_sync.created_at.strftime('%d.%m.%Y %H:%M') }}</p>{% endif %}
-<section class="card table-wrap"><table><thead><tr><th>Штрихкод</th><th>Наименование</th><th>Тип</th><th>Цена</th><th>Себестоимость</th><th>Остаток</th></tr></thead><tbody>{% for product in products %}<tr><td>{{ product.barcode }}</td><td>{{ product.name }}<small>{{ product.unit }}{% if product.shelf_life_days %} · {{ product.shelf_life_days }} дней{% endif %}</small></td><td>{{ product.product_type }}</td><td>{{ product.price }} ₽</td><td>{{ product.calculated_cost }} ₽</td><td><b>{{ product.stock_qty }}</b> {{ product.unit }}</td></tr>{% else %}<tr><td colspan="6">Добавьте номенклатуру вручную, загрузите Excel или синхронизируйте группу из 1С.</td></tr>{% endfor %}</tbody></table></section>
+<section class="card table-wrap"><table><thead><tr><th>Штрихкод</th><th>Наименование</th><th>Тип</th><th>Базовая цена</th><th>Оптовая цена</th><th>Себестоимость</th><th>Остаток</th></tr></thead><tbody>{% for product in products %}<tr><td>{{ product.barcode }}</td><td>{{ product.name }}<small>{{ product.unit }}{% if product.shelf_life_days %} · {{ product.shelf_life_days }} дней{% endif %}</small></td><td>{{ product.product_type }}</td><td>{{ product.price }} ₽</td><td>{{ wholesale_prices.get(product.id, product.price) }} ₽</td><td>{{ product.calculated_cost }} ₽</td><td><b>{{ product.stock_qty }}</b> {{ product.unit }}</td></tr>{% else %}<tr><td colspan="7">Добавьте номенклатуру вручную, загрузите Excel или синхронизируйте группу из 1С.</td></tr>{% endfor %}</tbody></table></section>
 {% endblock %}

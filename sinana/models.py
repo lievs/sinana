@@ -37,7 +37,13 @@ class User(UserMixin, db.Model):
 class Customer(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(180), nullable=False)
+    region = db.Column(db.String(100))
+    locality = db.Column(db.String(180))
     address = db.Column(db.String(300), nullable=False)
+    contact_person = db.Column(db.String(180))
+    contact_phone = db.Column(db.String(80))
+    fias_id = db.Column(db.String(50), index=True)
+    kladr_id = db.Column(db.String(20), index=True)
     latitude = db.Column(db.Float)
     longitude = db.Column(db.Float)
     gps_captured_at = db.Column(db.DateTime)

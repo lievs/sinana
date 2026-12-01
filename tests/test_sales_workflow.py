@@ -1,5 +1,6 @@
 from datetime import date
 from io import BytesIO
+import json
 
 from openpyxl import Workbook
 
@@ -97,6 +98,28 @@ def test_all_role_pages_render(tmp_path):
         assert response.status_code == 200, path
 
 
+def test_address_suggestions_are_limited_to_allowed_regions(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    app.config["DADATA_API_TOKEN"] = "test-token"
+    seed(app)
+    client = app.test_client()
+    login(client, "boss")
+    payload = {"suggestions": [
+        {"value": "Ставропольский край, г Ставрополь, ул Ленина, д 1", "data": {
+            "region_kladr_id": "2600000000000", "city_with_type": "г Ставрополь",
+            "street_with_type": "ул Ленина", "house_type": "д", "house": "1",
+            "geo_lat": "45.04", "geo_lon": "41.97", "fias_id": "fias-1", "kladr_id": "2600000100000010001",
+        }},
+        {"value": "г Москва", "data": {"region_kladr_id": "7700000000000", "city_with_type": "г Москва"}},
+    ]}
+    monkeypatch.setattr("sinana.routes.urlopen", lambda *args, **kwargs: BytesIO(json.dumps(payload).encode()))
+    response = client.get("/address-suggestions?q=Ленина&kind=address&region=Ставропольский+край")
+    assert response.status_code == 200
+    assert len(response.json["items"]) == 1
+    assert response.json["items"][0]["region"] == "Ставропольский край"
+    assert response.json["items"][0]["address"] == "ул Ленина, д 1"
+
+
 def test_1c_catalog_uses_configured_group_and_syncs_directories(tmp_path):
     app = make_app(tmp_path)
     seed(app)
@@ -165,17 +188,19 @@ def test_manual_product_and_counterparty_receivables(tmp_path):
         "name": "Торт вручную",
         "unit": "шт",
         "product_type": "finished",
-        "price": "1500",
+        "base_price": "1500",
+        "wholesale_price": "1250",
         "calculated_cost": "700",
         "shelf_life_days": "5",
     })
     assert response.status_code == 302
     with app.app_context():
-        price_type = PriceType(name="Оптовая")
-        db.session.add(price_type)
-        db.session.commit()
+        price_type = PriceType.query.filter_by(name="Оптовая").one()
         price_type_id = price_type.id
-        assert Product.query.filter_by(barcode="460999").one().name == "Торт вручную"
+        product = Product.query.filter_by(barcode="460999").one()
+        assert product.name == "Торт вручную"
+        assert float(product.price) == 1500
+        assert float(ProductPrice.query.filter_by(product_id=product.id, price_type_id=price_type.id).one().price) == 1250
     response = client.post("/counterparties", data={
         "csrf_token": "token",
         "name": "Клиент с отсрочкой",
@@ -234,14 +259,19 @@ def test_point_pricing_gram_recipe_and_representative_return(tmp_path):
         rep_id, counterparty_id, price_type_id = rep.id, counterparty.id, retail.id
         flour_id, cake_id, source_id, target_id = flour.id, cake.id, source.id, target.id
     response = client.post("/customers", data={
-        "csrf_token": "token", "name": "Магазин", "address": "Красная, 1",
-        "representative_id": str(rep_id), "counterparty_id": str(counterparty_id),
+        "csrf_token": "token", "name": "Магазин", "region": "Ставропольский край",
+        "locality": "г Ставрополь", "address": "ул Красная, д 1",
+        "contact_person": "Анна", "contact_phone": "+7 900 000-00-00",
+        "counterparty_id": str(counterparty_id),
         "price_type_id": str(price_type_id), "latitude": "45.03547", "longitude": "38.975313",
     })
     assert response.status_code == 302
     with app.app_context():
         customer = Customer.query.filter_by(name="Магазин").one()
         assert customer.price_type_id == price_type_id
+        assert customer.assigned_rep_id is None
+        assert customer.locality == "г Ставрополь"
+        assert customer.contact_person == "Анна"
         assert customer.latitude == 45.03547
         customer_id = customer.id
         recipe = Recipe(product_id=cake_id, output_quantity=10, labor_cost=10, additional_cost=5, overhead_percent=10)
@@ -252,6 +282,20 @@ def test_point_pricing_gram_recipe_and_representative_return(tmp_path):
         db.session.add(production)
         db.session.commit()
         production_id = production.id
+    assert client.get(f"/customers/{customer_id}/edit").status_code == 200
+    response = client.post(f"/customers/{customer_id}/edit", data={
+        "csrf_token": "token", "name": "Магазин у дома",
+        "region": "Карачаево-Черкесская Республика", "locality": "г Черкесск",
+        "address": "ул Ленина, д 2", "contact_person": "Мария",
+        "contact_phone": "+7 900 111-22-33", "counterparty_id": str(counterparty_id),
+        "price_type_id": str(price_type_id), "latitude": "44.2269", "longitude": "42.0468",
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        customer = db.session.get(Customer, customer_id)
+        assert customer.name == "Магазин у дома"
+        assert customer.locality == "г Черкесск"
+        assert customer.assigned_rep_id is None
     response = client.post(f"/production/{production_id}/complete", data={"csrf_token": "token", "actual_quantity": "10", "batch_number": "GRAM-1"})
     assert response.status_code == 302
     with app.app_context():

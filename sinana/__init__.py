@@ -14,7 +14,16 @@ login_manager = LoginManager()
 def _upgrade_schema():
     """Add small backwards-compatible columns without requiring a migration service."""
     additions = {
-        "customer": {"counterparty_id": "INTEGER", "price_type_id": "INTEGER"},
+        "customer": {
+            "counterparty_id": "INTEGER",
+            "price_type_id": "INTEGER",
+            "region": "VARCHAR(100)",
+            "locality": "VARCHAR(180)",
+            "contact_person": "VARCHAR(180)",
+            "contact_phone": "VARCHAR(80)",
+            "fias_id": "VARCHAR(50)",
+            "kladr_id": "VARCHAR(20)",
+        },
         "product": {
             "external_id": "VARCHAR(100)",
             "external_group_id": "VARCHAR(100)",
@@ -57,6 +66,7 @@ def create_app(test_config=None):
         MAX_CONTENT_LENGTH=12 * 1024 * 1024,
         UPLOAD_FOLDER=str(Path(app.instance_path) / "uploads"),
         ONE_C_API_TOKEN=os.getenv("SINANA_1C_API_TOKEN", ""),
+        DADATA_API_TOKEN=os.getenv("SINANA_DADATA_API_TOKEN", ""),
     )
     if test_config:
         app.config.update(test_config)

@@ -1,5 +1,39 @@
-{% extends "base.html" %}{% block title %}Торговые точки — SINANA{% endblock %}{% block content %}
-<div class="heading"><div><small>КЛИЕНТЫ</small><h1>Торговые точки</h1><p>Тип цен точки имеет приоритет над типом цен контрагента.</p></div></div>
-<section class="split"><article class="card"><h2>Добавить точку</h2><form method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Название<input name="name" required></label><label>Адрес<input name="address" required></label><label>Контрагент<select name="counterparty_id"><option value="">Без привязки</option>{% for row in counterparties %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}</select></label><label>Тип цен<select name="price_type_id"><option value="">Тип контрагента / базовая цена</option>{% for row in price_types %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}</select></label><label>Представитель<select name="representative_id" required><option value="">Выберите</option>{% for rep in representatives %}<option value="{{ rep.id }}">{{ rep.full_name }}</option>{% endfor %}</select></label><div class="form-grid"><label>Широта<input type="number" name="latitude" min="-90" max="90" step="0.000001" placeholder="45.035470"></label><label>Долгота<input type="number" name="longitude" min="-180" max="180" step="0.000001" placeholder="38.975313"></label></div><small>Координаты можно оставить пустыми — представитель зафиксирует их при первом визите.</small><button class="primary">Добавить</button></form></article>
-<article><h2>Список точек</h2><div class="point-list">{% for customer in customers %}<section class="card point-card"><div class="document-head"><div><b>{{ customer.name }}</b><small>{{ customer.address }} · {{ customer.representative.full_name if customer.representative else 'Не назначен' }}{% if customer.counterparty %} · {{ customer.counterparty.name }}{% endif %}</small></div><span class="pill">{{ 'GPS сохранён' if customer.latitude is not none else 'GPS ожидается' }}</span></div><form method="post" action="{{ url_for('main.customer_settings', customer_id=customer.id) }}" class="point-settings"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Тип цен<select name="price_type_id"><option value="">Тип контрагента / базовая</option>{% for row in price_types %}<option value="{{ row.id }}" {% if customer.price_type_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label><label>Широта<input type="number" name="latitude" min="-90" max="90" step="0.000001" value="{{ customer.latitude if customer.latitude is not none else '' }}"></label><label>Долгота<input type="number" name="longitude" min="-180" max="180" step="0.000001" value="{{ customer.longitude if customer.longitude is not none else '' }}"></label><button>Сохранить</button></form><form method="post" action="{{ url_for('main.customer_toggle', customer_id=customer.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button>{{ 'Отключить' if customer.is_active else 'Включить' }}</button></form></section>{% else %}<div class="card"><p>Точек пока нет.</p></div>{% endfor %}</div></article></section>
+{% extends "base.html" %}
+{% block title %}Торговые точки — SINANA{% endblock %}
+{% block content %}
+<div class="heading"><div><small>КЛИЕНТЫ</small><h1>Торговые точки</h1><p>Точки общие для команды и назначаются сотрудникам только при составлении маршрута.</p></div></div>
+<section class="split customer-layout">
+  <article class="card">
+    <h2>Добавить точку</h2>
+    <form method="post" class="stack address-form" data-address-form data-suggestions-url="{{ url_for('main.address_suggestions') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% include "_customer_fields.html" %}
+      <button class="primary">Добавить точку</button>
+    </form>
+  </article>
+  <article>
+    <h2>Список точек</h2>
+    <div class="point-list">
+      {% for customer in customers %}
+      <section class="card point-card{% if not customer.is_active %} inactive{% endif %}">
+        <div class="document-head">
+          <div>
+            <b>{{ customer.name }}</b>
+            <small>{{ customer.locality or 'Населённый пункт не указан' }} · {{ customer.address }}{% if customer.counterparty %} · {{ customer.counterparty.name }}{% endif %}</small>
+            {% if customer.contact_person or customer.contact_phone %}<small>ЛПР: {{ customer.contact_person or '—' }}{% if customer.contact_phone %} · {{ customer.contact_phone }}{% endif %}</small>{% endif %}
+          </div>
+          <span class="pill">{{ 'GPS сохранён' if customer.latitude is not none else 'GPS ожидается' }}</span>
+        </div>
+        <div class="document-actions">
+          <a class="button" href="{{ url_for('main.customer_edit', customer_id=customer.id) }}">Редактировать</a>
+          <form method="post" action="{{ url_for('main.customer_toggle', customer_id=customer.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button>{{ 'Отключить' if customer.is_active else 'Включить' }}</button>
+          </form>
+        </div>
+      </section>
+      {% else %}<div class="card"><p>Точек пока нет.</p></div>{% endfor %}
+    </div>
+  </article>
+</section>
 {% endblock %}

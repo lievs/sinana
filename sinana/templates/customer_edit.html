@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Редактирование точки — SINANA{% endblock %}
+{% block content %}
+<div class="heading"><div><small>ТОРГОВЫЕ ТОЧКИ</small><h1>Редактировать «{{ customer.name }}»</h1></div><a class="button" href="{{ url_for('main.customers') }}">К списку</a></div>
+<section class="card customer-edit-card">
+  <form method="post" class="stack address-form" data-address-form data-suggestions-url="{{ url_for('main.address_suggestions') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% include "_customer_fields.html" %}
+    <button class="primary">Сохранить изменения</button>
+  </form>
+</section>
+{% endblock %}

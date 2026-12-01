@@ -1,5 +1,8 @@
 import math
 import os
+import json
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -46,6 +49,11 @@ UNIT_ALIASES = {
     "кг": "кг", "килограмм": "кг", "килограммы": "кг", "kg": "кг",
     "шт": "шт", "шт.": "шт", "штука": "шт", "штуки": "шт", "pcs": "шт",
 }
+ALLOWED_CUSTOMER_REGIONS = {
+    "Карачаево-Черкесская Республика": "0900000000000",
+    "Ставропольский край": "2600000000000",
+}
+DADATA_SUGGEST_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address"
 
 
 def manager_required(view):
@@ -118,6 +126,30 @@ def parse_coordinate(value):
     except (TypeError, ValueError):
         return None
     return result if math.isfinite(result) else None
+
+
+def standard_price_types():
+    result = {}
+    for name in ("Базовая", "Оптовая"):
+        row = PriceType.query.filter_by(name=name).first()
+        if not row:
+            row = PriceType(name=name)
+            db.session.add(row)
+            db.session.flush()
+        result[name] = row
+    return result
+
+
+def save_product_prices(product, base_price, wholesale_price):
+    price_types = standard_price_types()
+    product.price = max(base_price, 0)
+    db.session.flush()
+    for name, value in (("Базовая", base_price), ("Оптовая", wholesale_price)):
+        row = ProductPrice.query.filter_by(product_id=product.id, price_type_id=price_types[name].id).first()
+        if not row:
+            row = ProductPrice(product_id=product.id, price_type_id=price_types[name].id)
+        row.price = max(value, 0)
+        db.session.add(row)
 
 
 def can_manage_visit(visit):
@@ -200,7 +232,7 @@ def mobile():
     visits = Visit.query.filter_by(visit_date=date.today(), representative_id=rep.id).order_by(Visit.sequence).all()
     day_start = datetime.combine(date.today(), datetime.min.time())
     orders = Order.query.filter(Order.representative_id == rep.id, Order.created_at >= day_start).all()
-    customers = Customer.query.filter_by(assigned_rep_id=rep.id, is_active=True).order_by(Customer.name).all()
+    customers = Customer.query.filter_by(is_active=True).order_by(Customer.locality, Customer.name).all()
     recent_orders = Order.query.filter_by(representative_id=rep.id).filter(Order.status != "cancelled").order_by(Order.created_at.desc()).limit(30).all()
     return render_template("mobile.html", representative=rep, visits=visits, orders=orders, customers=customers, recent_orders=recent_orders, photo_required=bool_setting("photo_required", True), is_own_route=rep.id == current_user.id)
 
@@ -294,8 +326,8 @@ def photo(filename):
 @login_required
 def order_new(customer_id):
     customer = db.get_or_404(Customer, customer_id)
-    if not current_user.is_manager and customer.assigned_rep_id != current_user.id:
-        abort(403)
+    if not customer.is_active:
+        abort(404)
     products = Product.query.filter_by(is_active=True).order_by(Product.name).all()
     prices = {product.id: product_price(product, customer) for product in products}
     if request.method == "POST":
@@ -391,7 +423,7 @@ def team_delete(user_id):
     user = db.get_or_404(User, user_id)
     if user.id == current_user.id:
         flash("Нельзя удалить свою учётную запись", "danger")
-    elif Customer.query.filter_by(assigned_rep_id=user.id).first() or Order.query.filter_by(representative_id=user.id).first():
+    elif Order.query.filter_by(representative_id=user.id).first():
         user.is_active_user = False
         user.session_version += 1
         db.session.commit()
@@ -423,54 +455,156 @@ def team_role(user_id):
 @main.route("/customers", methods=["GET", "POST"])
 @manager_required
 def customers():
-    reps = User.query.filter_by(role="representative", is_active_user=True).order_by(User.full_name).all()
     price_types = PriceType.query.filter_by(is_active=True).order_by(PriceType.name).all()
     if request.method == "POST":
-        name, address = (request.form.get("name") or "").strip(), (request.form.get("address") or "").strip()
-        rep = db.session.get(User, request.form.get("representative_id", type=int))
-        latitude, longitude = parse_coordinate(request.form.get("latitude")), parse_coordinate(request.form.get("longitude"))
-        coordinates_supplied = bool((request.form.get("latitude") or "").strip() or (request.form.get("longitude") or "").strip())
-        coordinates_valid = latitude is not None and longitude is not None and -90 <= latitude <= 90 and -180 <= longitude <= 180
-        if not name or not address or not rep or rep.role != "representative":
-            flash("Заполните название, адрес и представителя", "danger")
-        elif coordinates_supplied and not coordinates_valid:
-            flash("Укажите корректные широту и долготу либо оставьте оба поля пустыми", "danger")
+        customer = Customer()
+        error = update_customer_from_form(customer)
+        if error:
+            flash(error, "danger")
         else:
-            db.session.add(Customer(
-                name=name,
-                address=address,
-                assigned_rep_id=rep.id,
-                counterparty_id=request.form.get("counterparty_id", type=int),
-                price_type_id=request.form.get("price_type_id", type=int),
-                latitude=latitude if coordinates_valid else None,
-                longitude=longitude if coordinates_valid else None,
-                gps_captured_at=datetime.utcnow() if coordinates_valid else None,
-            ))
+            db.session.add(customer)
             db.session.commit()
             flash("Торговая точка добавлена", "success")
         return redirect(url_for("main.customers"))
-    return render_template("customers.html", customers=Customer.query.order_by(Customer.name).all(), representatives=reps, counterparties=Counterparty.query.filter_by(is_active=True).order_by(Counterparty.name).all(), price_types=price_types)
+    return render_template(
+        "customers.html",
+        customers=Customer.query.order_by(Customer.locality, Customer.name).all(),
+        counterparties=Counterparty.query.filter_by(is_active=True).order_by(Counterparty.name).all(),
+        price_types=price_types,
+        allowed_regions=ALLOWED_CUSTOMER_REGIONS,
+        dadata_configured=bool(current_app.config.get("DADATA_API_TOKEN")),
+    )
 
 
-@main.route("/customers/<int:customer_id>/settings", methods=["POST"])
-@manager_required
-def customer_settings(customer_id):
-    customer = db.get_or_404(Customer, customer_id)
-    latitude, longitude = parse_coordinate(request.form.get("latitude")), parse_coordinate(request.form.get("longitude"))
+def update_customer_from_form(customer):
+    name = (request.form.get("name") or "").strip()
+    region = (request.form.get("region") or "").strip()
+    locality = (request.form.get("locality") or "").strip()
+    address = (request.form.get("address") or "").strip()
+    if not name or not locality or not address:
+        return "Заполните название, населённый пункт и адрес"
+    if region not in ALLOWED_CUSTOMER_REGIONS:
+        return "Торговые точки доступны только в КЧР и Ставропольском крае"
+
+    latitude = parse_coordinate(request.form.get("latitude"))
+    longitude = parse_coordinate(request.form.get("longitude"))
     coordinates_supplied = bool((request.form.get("latitude") or "").strip() or (request.form.get("longitude") or "").strip())
-    if coordinates_supplied and (latitude is None or longitude is None or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)):
-        flash("Укажите корректные GPS-координаты", "danger")
-        return redirect(url_for("main.customers"))
+    coordinates_valid = latitude is not None and longitude is not None and -90 <= latitude <= 90 and -180 <= longitude <= 180
+    if coordinates_supplied and not coordinates_valid:
+        return "Выберите адрес из подсказок или укажите корректные координаты"
+
+    counterparty_id = request.form.get("counterparty_id", type=int)
+    counterparty = db.session.get(Counterparty, counterparty_id) if counterparty_id else None
+    if counterparty_id and not counterparty:
+        return "Выбран неизвестный контрагент"
+    new_counterparty_name = (request.form.get("new_counterparty_name") or "").strip()
+    if new_counterparty_name:
+        counterparty = Counterparty.query.filter(func.lower(Counterparty.name) == new_counterparty_name.lower()).first()
+        if not counterparty:
+            counterparty = Counterparty(
+                name=new_counterparty_name,
+                tax_id=(request.form.get("new_counterparty_tax_id") or "").strip() or None,
+            )
+            db.session.add(counterparty)
+            db.session.flush()
+
     price_type_id = request.form.get("price_type_id", type=int)
     if price_type_id and not db.session.get(PriceType, price_type_id):
-        abort(400, "Неизвестный тип цен")
+        return "Выбран неизвестный тип цен"
+    customer.name = name
+    customer.region = region
+    customer.locality = locality
+    customer.address = address
+    customer.contact_person = (request.form.get("contact_person") or "").strip() or None
+    customer.contact_phone = (request.form.get("contact_phone") or "").strip() or None
+    customer.counterparty_id = counterparty.id if counterparty else None
     customer.price_type_id = price_type_id
+    customer.assigned_rep_id = None
+    customer.fias_id = (request.form.get("fias_id") or "").strip() or None
+    customer.kladr_id = (request.form.get("kladr_id") or "").strip() or None
     if coordinates_supplied:
         customer.latitude, customer.longitude = latitude, longitude
         customer.gps_captured_at = datetime.utcnow()
-    db.session.commit()
-    flash("Тип цен и GPS торговой точки сохранены", "success")
-    return redirect(url_for("main.customers"))
+    elif request.form.get("clear_coordinates"):
+        customer.latitude = customer.longitude = customer.gps_captured_at = None
+    return None
+
+
+@main.route("/customers/<int:customer_id>/edit", methods=["GET", "POST"])
+@manager_required
+def customer_edit(customer_id):
+    customer = db.get_or_404(Customer, customer_id)
+    if request.method == "POST":
+        error = update_customer_from_form(customer)
+        if error:
+            flash(error, "danger")
+        else:
+            db.session.commit()
+            flash("Торговая точка обновлена", "success")
+            return redirect(url_for("main.customers"))
+    return render_template(
+        "customer_edit.html",
+        customer=customer,
+        counterparties=Counterparty.query.filter_by(is_active=True).order_by(Counterparty.name).all(),
+        price_types=PriceType.query.filter_by(is_active=True).order_by(PriceType.name).all(),
+        allowed_regions=ALLOWED_CUSTOMER_REGIONS,
+        dadata_configured=bool(current_app.config.get("DADATA_API_TOKEN")),
+    )
+
+
+@main.route("/address-suggestions")
+@manager_required
+def address_suggestions():
+    token = current_app.config.get("DADATA_API_TOKEN") or ""
+    query = (request.args.get("q") or "").strip()[:300]
+    kind = request.args.get("kind") or "address"
+    requested_region = (request.args.get("region") or "").strip()
+    if not token:
+        return jsonify(error="Подсказки адресов не настроены"), 503
+    if len(query) < 2:
+        return jsonify(items=[])
+    body = {
+        "query": query,
+        "count": 1 if request.args.get("exact") == "1" else 10,
+        "locations": [{"region_kladr_id": ALLOWED_CUSTOMER_REGIONS[requested_region]}] if requested_region in ALLOWED_CUSTOMER_REGIONS else [{"region_kladr_id": code} for code in ALLOWED_CUSTOMER_REGIONS.values()],
+    }
+    if kind == "locality":
+        body.update({"from_bound": {"value": "city"}, "to_bound": {"value": "settlement"}})
+    upstream = Request(
+        DADATA_SUGGEST_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Token {token}", "Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(upstream, timeout=5) as response:
+            suggestions = json.load(response).get("suggestions", [])
+    except (HTTPError, URLError, TimeoutError, ValueError):
+        return jsonify(error="Сервис адресных подсказок временно недоступен"), 502
+    items = []
+    allowed_codes = set(ALLOWED_CUSTOMER_REGIONS.values())
+    for suggestion in suggestions:
+        data = suggestion.get("data") or {}
+        if data.get("region_kladr_id") not in allowed_codes:
+            continue
+        locality = data.get("settlement_with_type") or data.get("city_with_type") or ""
+        address_parts = [data.get("street_with_type")]
+        if data.get("house"):
+            address_parts.append(f"{data.get('house_type') or 'д'} {data['house']}")
+        if data.get("block"):
+            address_parts.append(f"{data.get('block_type') or 'корп'} {data['block']}")
+        canonical_region = next(name for name, code in ALLOWED_CUSTOMER_REGIONS.items() if code == data.get("region_kladr_id"))
+        items.append({
+            "value": suggestion.get("value") or "",
+            "locality": locality,
+            "address": ", ".join(part for part in address_parts if part),
+            "region": canonical_region,
+            "latitude": data.get("geo_lat"),
+            "longitude": data.get("geo_lon"),
+            "fias_id": data.get("fias_id"),
+            "kladr_id": data.get("kladr_id"),
+        })
+    return jsonify(items=items)
 
 
 @main.route("/customers/<int:customer_id>/toggle", methods=["POST"])
@@ -566,11 +700,14 @@ def products():
                     product_type=product_type,
                     unit=normalize_unit(request.form.get("unit")),
                     shelf_life_days=max(request.form.get("shelf_life_days", type=int) or 0, 0) or None,
-                    price=max(decimal_value(request.form.get("price")), 0),
                     calculated_cost=max(decimal_value(request.form.get("calculated_cost")), 0),
                     external_group_id=setting("one_c_product_group_id") or None,
                 )
                 db.session.add(product)
+                base_price = decimal_value(request.form.get("base_price") or request.form.get("price"))
+                wholesale_raw = request.form.get("wholesale_price")
+                wholesale_price = decimal_value(wholesale_raw) if wholesale_raw not in (None, "") else base_price
+                save_product_prices(product, base_price, wholesale_price)
                 db.session.commit()
                 flash("Номенклатура добавлена", "success")
             return redirect(url_for("main.products"))
@@ -583,7 +720,8 @@ def products():
             headers = {str(cell.value or "").strip().lower(): i for i, cell in enumerate(next(sheet.iter_rows()))}
             barcode_col = next((headers[key] for key in headers if key in {"штрихкод", "barcode", "штрих-код"}), None)
             name_col = next((headers[key] for key in headers if key in {"наименование", "название", "name"}), None)
-            price_col = next((headers[key] for key in headers if key in {"цена", "price"}), None)
+            price_col = next((headers[key] for key in headers if key in {"цена", "price", "базовая цена", "base_price"}), None)
+            wholesale_col = next((headers[key] for key in headers if key in {"оптовая цена", "wholesale_price", "опт"}), None)
             cost_col = next((headers[key] for key in headers if key in {"себестоимость", "cost"}), None)
             unit_col = next((headers[key] for key in headers if key in {"единица", "ед. изм.", "unit"}), None)
             type_col = next((headers[key] for key in headers if key in {"тип", "type"}), None)
@@ -597,8 +735,8 @@ def products():
                         continue
                     product = Product.query.filter_by(barcode=barcode).first() or Product(barcode=barcode)
                     product.name, product.is_active = name, True
-                    if price_col is not None:
-                        product.price = decimal_value(row[price_col])
+                    base_price = decimal_value(row[price_col]) if price_col is not None and row[price_col] not in (None, "") else product.price
+                    wholesale_price = decimal_value(row[wholesale_col]) if wholesale_col is not None and row[wholesale_col] not in (None, "") else base_price
                     if cost_col is not None:
                         product.calculated_cost = decimal_value(row[cost_col])
                     if unit_col is not None:
@@ -607,11 +745,14 @@ def products():
                         product.product_type = str(row[type_col]).strip()
                     product.external_group_id = setting("one_c_product_group_id") or product.external_group_id
                     db.session.add(product)
+                    save_product_prices(product, base_price, wholesale_price)
                     count += 1
                 db.session.commit()
                 flash(f"Загружено или обновлено позиций: {count}", "success")
         return redirect(url_for("main.products"))
-    return render_template("products.html", products=Product.query.order_by(Product.name).limit(1000).all(), last_sync=SyncLog.query.order_by(SyncLog.created_at.desc()).first())
+    wholesale = PriceType.query.filter_by(name="Оптовая").first()
+    wholesale_prices = {row.product_id: row.price for row in ProductPrice.query.filter_by(price_type_id=wholesale.id).all()} if wholesale else {}
+    return render_template("products.html", products=Product.query.order_by(Product.name).limit(1000).all(), wholesale_prices=wholesale_prices, last_sync=SyncLog.query.order_by(SyncLog.created_at.desc()).first())
 
 
 @main.route("/settings", methods=["GET", "POST"])
@@ -1012,7 +1153,9 @@ def api_products():
     query = Product.query.filter_by(is_active=True)
     if selected_group:
         query = query.filter_by(external_group_id=selected_group)
-    return jsonify(items=[{"external_id": p.external_id, "group_id": p.external_group_id, "barcode": p.barcode, "name": p.name, "unit": p.unit, "type": p.product_type, "price": float(p.price), "cost": float(p.calculated_cost), "stock": float(p.stock_qty)} for p in query.all()])
+    wholesale = PriceType.query.filter_by(name="Оптовая").first()
+    wholesale_prices = {row.product_id: row.price for row in ProductPrice.query.filter_by(price_type_id=wholesale.id).all()} if wholesale else {}
+    return jsonify(items=[{"external_id": p.external_id, "group_id": p.external_group_id, "barcode": p.barcode, "name": p.name, "unit": p.unit, "type": p.product_type, "price": float(p.price), "base_price": float(p.price), "wholesale_price": float(wholesale_prices.get(p.id, p.price)), "cost": float(p.calculated_cost), "stock": float(p.stock_qty)} for p in query.all()])
 
 
 @api.route("/catalog", methods=["POST"])
@@ -1041,9 +1184,13 @@ def api_catalog():
         product.shelf_life_days = int(row["shelf_life_days"]) if row.get("shelf_life_days") not in (None, "") else None
         product.allergens = str(row.get("allergens") or "").strip() or None
         product.calculated_cost = decimal_value(row.get("cost"), product.calculated_cost)
-        product.price = decimal_value(row.get("price"), product.price)
+        base_raw = row.get("base_price", row.get("price"))
+        base_price = decimal_value(base_raw) if base_raw not in (None, "") else product.price
+        wholesale_raw = row.get("wholesale_price")
+        wholesale_price = decimal_value(wholesale_raw) if wholesale_raw not in (None, "") else base_price
         product.is_active = True
         db.session.add(product)
+        save_product_prices(product, base_price, wholesale_price)
         received_ids.add(external_id)
         updated += 1
     if payload.get("full_sync") and group_id:
@@ -1095,7 +1242,8 @@ def api_prices():
         external_id, name = str(item.get("external_id") or "").strip(), str(item.get("name") or "").strip()
         if not external_id or not name:
             continue
-        row = PriceType.query.filter_by(external_id=external_id).first() or PriceType(external_id=external_id, name=name)
+        row = PriceType.query.filter_by(external_id=external_id).first() or PriceType.query.filter_by(name=name).first() or PriceType(name=name)
+        row.external_id = external_id
         row.name, row.is_active = name, bool(item.get("is_active", True))
         db.session.add(row)
     db.session.flush()
