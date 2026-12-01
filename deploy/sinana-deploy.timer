@@ -1,0 +1,12 @@
+[Unit]
+Description=Check GitHub for SINANA updates
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+RandomizedDelaySec=15s
+Persistent=true
+Unit=sinana-deploy.service
+
+[Install]
+WantedBy=timers.target
