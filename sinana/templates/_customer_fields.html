@@ -1,5 +1,5 @@
 {% set record = customer|default(none) %}
-<label>Название точки<input name="name" value="{{ record.name if record else '' }}" required></label>
+<label>Название точки<input name="name" value="{{ (record.name or '') if record else '' }}" required></label>
 <label>Регион
   <select name="region" data-address-role="region" required>
     <option value="">Выберите регион</option>
@@ -7,25 +7,25 @@
   </select>
 </label>
 <div class="suggest-field">
-  <label>Населённый пункт<input name="locality" value="{{ record.locality if record else '' }}" data-address-role="locality" autocomplete="off" required></label>
+  <label>Населённый пункт<input name="locality" value="{{ (record.locality or '') if record else '' }}" data-address-role="locality" autocomplete="new-password" required></label>
   <div class="suggestions" data-suggestions-for="locality"></div>
 </div>
 <div class="suggest-field">
-  <label>Адрес<input name="address" value="{{ record.address if record else '' }}" data-address-role="address" autocomplete="off" placeholder="Улица, дом" required></label>
+  <label>Адрес<input name="address" value="{{ (record.address or '') if record else '' }}" data-address-role="address" autocomplete="new-password" placeholder="Улица, дом" required></label>
   <div class="suggestions" data-suggestions-for="address"></div>
 </div>
-{% if dadata_configured %}<small>Начните вводить населённый пункт или адрес и выберите вариант из КЛАДР/ФИАС. Координаты подставятся автоматически.</small>{% else %}<small>Адресные подсказки появятся после настройки SINANA_DADATA_API_TOKEN. Сейчас доступен ручной ввод.</small>{% endif %}
+{% if dadata_configured %}<small data-suggestions-status>Начните вводить населённый пункт или адрес и выберите вариант из КЛАДР/ФИАС. Координаты подставятся автоматически.</small>{% else %}<small>Адресные подсказки появятся после настройки SINANA_DADATA_API_TOKEN. Сейчас доступен ручной ввод.</small>{% endif %}
 <div class="form-grid">
-  <label>Имя ЛПР<input name="contact_person" value="{{ record.contact_person if record else '' }}" placeholder="Контактное лицо"></label>
-  <label>Телефон ЛПР<input name="contact_phone" value="{{ record.contact_phone if record else '' }}" type="tel" placeholder="+7 900 000-00-00"></label>
+  <label>Имя ЛПР<input name="contact_person" value="{{ (record.contact_person or '') if record else '' }}" placeholder="Контактное лицо"></label>
+  <label>Телефон ЛПР<input name="contact_phone" value="{{ (record.contact_phone or '') if record else '' }}" type="tel" placeholder="+7 900 000-00-00"></label>
 </div>
 <label>Контрагент
   <select name="counterparty_id"><option value="">Без привязки</option>{% for row in counterparties %}<option value="{{ row.id }}" {% if record and record.counterparty_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select>
 </label>
 <details class="inline-create"><summary>Создать нового контрагента вместе с точкой</summary><div class="form-grid"><label>Название<input name="new_counterparty_name"></label><label>ИНН<input name="new_counterparty_tax_id" inputmode="numeric"></label></div></details>
 <label>Тип цен<select name="price_type_id"><option value="">Тип контрагента / базовая цена</option>{% for row in price_types %}<option value="{{ row.id }}" {% if record and record.price_type_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
-<input type="hidden" name="fias_id" value="{{ record.fias_id if record else '' }}" data-address-role="fias_id">
-<input type="hidden" name="kladr_id" value="{{ record.kladr_id if record else '' }}" data-address-role="kladr_id">
+<input type="hidden" name="fias_id" value="{{ (record.fias_id or '') if record else '' }}" data-address-role="fias_id">
+<input type="hidden" name="kladr_id" value="{{ (record.kladr_id or '') if record else '' }}" data-address-role="kladr_id">
 <div class="form-grid coordinates">
   <label>Широта<input type="number" name="latitude" min="-90" max="90" step="0.000001" value="{{ record.latitude if record and record.latitude is not none else '' }}" data-address-role="latitude"></label>
   <label>Долгота<input type="number" name="longitude" min="-180" max="180" step="0.000001" value="{{ record.longitude if record and record.longitude is not none else '' }}" data-address-role="longitude"></label>

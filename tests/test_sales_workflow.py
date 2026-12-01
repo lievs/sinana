@@ -112,12 +112,20 @@ def test_address_suggestions_are_limited_to_allowed_regions(tmp_path, monkeypatc
         }},
         {"value": "г Москва", "data": {"region_kladr_id": "7700000000000", "city_with_type": "г Москва"}},
     ]}
-    monkeypatch.setattr("sinana.routes.urlopen", lambda *args, **kwargs: BytesIO(json.dumps(payload).encode()))
+    upstream_requests = []
+
+    def fake_urlopen(upstream, **kwargs):
+        upstream_requests.append(upstream)
+        return BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr("sinana.routes.urlopen", fake_urlopen)
     response = client.get("/address-suggestions?q=Ленина&kind=address&region=Ставропольский+край")
     assert response.status_code == 200
     assert len(response.json["items"]) == 1
     assert response.json["items"][0]["region"] == "Ставропольский край"
     assert response.json["items"][0]["address"] == "ул Ленина, д 1"
+    request_body = json.loads(upstream_requests[0].data)
+    assert request_body["locations"] == [{"kladr_id": "2600000000000"}]
 
 
 def test_1c_catalog_uses_configured_group_and_syncs_directories(tmp_path):

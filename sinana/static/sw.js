@@ -1,4 +1,4 @@
-const STATIC_CACHE = "sinana-static-v3";
+const STATIC_CACHE = "sinana-static-v4";
 const ASSETS = [
   "/static/css/app.css",
   "/static/css/layout.css",
@@ -15,7 +15,14 @@ self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin === location.origin && url.pathname.startsWith("/static/")) {
-    event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request)));
+    event.respondWith(
+      fetch(event.request)
+        .then(response => {
+          if (response.ok) caches.open(STATIC_CACHE).then(cache => cache.put(event.request, response.clone()));
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
     return;
   }
   if (event.request.mode === "navigate") event.respondWith(fetch(event.request).catch(() => caches.match("/static/offline.html")));

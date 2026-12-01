@@ -566,7 +566,10 @@ def address_suggestions():
     body = {
         "query": query,
         "count": 1 if request.args.get("exact") == "1" else 10,
-        "locations": [{"region_kladr_id": ALLOWED_CUSTOMER_REGIONS[requested_region]}] if requested_region in ALLOWED_CUSTOMER_REGIONS else [{"region_kladr_id": code} for code in ALLOWED_CUSTOMER_REGIONS.values()],
+        # DaData filters by a parent location using ``kladr_id``.  The
+        # similarly named ``region_kladr_id`` belongs to response data and is
+        # silently ignored when it is sent in ``locations``.
+        "locations": [{"kladr_id": ALLOWED_CUSTOMER_REGIONS[requested_region]}] if requested_region in ALLOWED_CUSTOMER_REGIONS else [{"kladr_id": code} for code in ALLOWED_CUSTOMER_REGIONS.values()],
     }
     if kind == "locality":
         body.update({"from_bound": {"value": "city"}, "to_bound": {"value": "settlement"}})

@@ -22,6 +22,8 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () => navigato
 document.querySelectorAll("[data-address-form]").forEach(form => {
   const field = role => form.querySelector(`[data-address-role="${role}"]`);
   const endpoint = form.dataset.suggestionsUrl;
+  const status = form.querySelector("[data-suggestions-status]");
+  const defaultStatus = status?.textContent;
   let timer;
 
   const applySuggestion = item => {
@@ -41,9 +43,19 @@ document.querySelectorAll("[data-address-form]").forEach(form => {
     if (query.length < 2) { list.replaceChildren(); return []; }
     const params = new URLSearchParams({q: query, kind: role, region: field("region").value});
     if (exact) params.set("exact", "1");
-    const response = await fetch(`${endpoint}?${params}`);
-    if (!response.ok) return [];
-    return (await response.json()).items || [];
+    try {
+      const response = await fetch(`${endpoint}?${params}`, {headers: {Accept: "application/json"}});
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (status) status.textContent = payload.error || "Не удалось загрузить подсказки адреса.";
+        return [];
+      }
+      if (status) status.textContent = defaultStatus;
+      return payload.items || [];
+    } catch (_error) {
+      if (status) status.textContent = "Нет связи с сервисом адресных подсказок.";
+      return [];
+    }
   };
 
   [field("locality"), field("address")].forEach(input => input?.addEventListener("input", () => {
