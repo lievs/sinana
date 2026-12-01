@@ -13,9 +13,9 @@
       <button class="primary">Забрать долг без заказа</button>
     </form>{% elif customer.counterparty %}<small>У этой точки нет задолженности для приёма оплаты.</small>{% endif %}
   </section>
-  <form method="post">
+  <form method="post" data-product-filter>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <section class="card table-wrap"><table><thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th><th>Количество</th></tr></thead><tbody>{% for product in products %}<tr><td><b>{{ product.name }}</b><small>{{ product.barcode }} · {{ product.unit }}</small></td><td>{{ product.stock_qty }} {{ product.unit }}</td><td>{{ prices[product.id] }} ₽</td><td><input class="qty" type="number" name="qty_{{ product.id }}" min="0" step="{{ '1' if product.unit == 'шт' else '0.001' }}" value="0"></td></tr>{% else %}<tr><td colspan="4">Номенклатура не загружена.</td></tr>{% endfor %}</tbody></table></section>
+    <section class="card product-catalog"><label class="product-search">Поиск товара<input type="search" data-product-query autocomplete="off" placeholder="Введите часть названия или штрихкода"></label><div class="table-wrap"><table><thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th><th>Количество</th></tr></thead><tbody>{% for product in products %}<tr data-product-row data-product-search="{{ product.name }} {{ product.barcode }}"><td><b>{{ product.name }}</b><small>{{ product.barcode }} · {{ product.unit }}</small></td><td>{{ product.stock_qty }} {{ product.unit }}</td><td>{{ prices[product.id] }} ₽</td><td><input class="qty" type="number" name="qty_{{ product.id }}" min="0" step="{{ '1' if product.unit == 'шт' else '0.001' }}" value="0"></td></tr>{% else %}<tr><td colspan="4">Номенклатура не загружена.</td></tr>{% endfor %}</tbody></table></div><p data-product-empty hidden>По вашему запросу товары не найдены.</p></section>
     <button class="finish-route">Создать заказ</button>
   </form>
 </div>

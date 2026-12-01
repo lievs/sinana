@@ -239,6 +239,9 @@ def test_representative_order_and_payment_add_points_to_route(tmp_path):
     order_page = client.get(f"/orders/new/{order_customer_id}").get_data(as_text=True)
     assert "Долг торговой точки" in order_page
     assert "Общий долг контрагента" in order_page
+    assert "Поиск товара" in order_page
+    assert "data-product-query" in order_page
+    assert f'data-product-search="Товар SALE-1"' in order_page
     assert "250" in order_page
     assert "1000" in order_page
     response = client.post(
