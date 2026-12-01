@@ -97,6 +97,29 @@ def test_product_template_and_cost_are_manager_only(tmp_path):
     assert "Себестоимость" not in client.get("/mobile").get_data(as_text=True)
 
 
+def test_product_can_be_removed_and_restored_without_deleting_history(tmp_path):
+    app = make_app(tmp_path)
+    seed(app)
+    with app.app_context():
+        product = Product(barcode="REMOVE-1", name="Скрываемый товар", price=100)
+        db.session.add(product)
+        db.session.commit()
+        product_id = product.id
+    client = app.test_client()
+    login(client, "boss")
+    response = client.post(f"/products/{product_id}/toggle", data={"csrf_token": "token"})
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(Product, product_id).is_active is False
+    login(client, "rep")
+    assert "Скрываемый товар" not in client.get("/orders/new/1").get_data(as_text=True)
+    login(client, "boss")
+    response = client.post(f"/products/{product_id}/toggle", data={"csrf_token": "token"})
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(Product, product_id).is_active is True
+
+
 def test_routes_render_for_multiple_representatives(tmp_path):
     app = make_app(tmp_path)
     seed(app)
@@ -223,6 +246,23 @@ def test_representative_order_and_payment_add_points_to_route(tmp_path):
         data={"csrf_token": "token", f"qty_{product_id}": "2"},
     )
     assert response.status_code == 302
+    mobile_page = client.get("/mobile").get_data(as_text=True)
+    assert "Продолжить визит" in mobile_page
+    assert "Возврат по заказу" not in mobile_page
+    order_list = client.get("/mobile/orders")
+    assert order_list.status_code == 200
+    assert "Список заказов" in order_list.get_data(as_text=True)
+    assert "Точка заказа" in order_list.get_data(as_text=True)
+    assert "Оформить возврат" in order_list.get_data(as_text=True)
+    with app.app_context():
+        rep = User.query.filter_by(username="rep").one()
+        order_visit_id = Visit.query.filter_by(
+            representative_id=rep.id, customer_id=order_customer_id, visit_date=date.today(),
+        ).one().id
+    response = client.post(f"/visits/{order_visit_id}/start", data={"csrf_token": "token"})
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(Visit, order_visit_id).status == "in_progress"
     response = client.post(
         f"/customers/{payment_customer_id}/payment",
         data={"csrf_token": "token", "amount": "300", "note": "Наличные"},

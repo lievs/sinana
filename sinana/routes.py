@@ -265,8 +265,22 @@ def mobile():
     visits = Visit.query.filter_by(visit_date=date.today(), representative_id=rep.id).order_by(Visit.sequence).all()
     day_start = datetime.combine(date.today(), datetime.min.time())
     orders = Order.query.filter(Order.representative_id == rep.id, Order.created_at >= day_start).all()
-    recent_orders = Order.query.filter_by(representative_id=rep.id).filter(Order.status != "cancelled").order_by(Order.created_at.desc()).limit(30).all()
-    return render_template("mobile.html", representative=rep, visits=visits, orders=orders, recent_orders=recent_orders, photo_required=bool_setting("photo_required", True), is_own_route=rep.id == current_user.id)
+    return render_template("mobile.html", representative=rep, visits=visits, orders=orders, photo_required=bool_setting("photo_required", True), is_own_route=rep.id == current_user.id)
+
+
+@main.route("/mobile/orders")
+@login_required
+def mobile_orders():
+    if current_user.is_manager:
+        return redirect(url_for("main.orders"))
+    orders_rows = (
+        Order.query.filter_by(representative_id=current_user.id)
+        .filter(Order.status != "cancelled")
+        .order_by(Order.created_at.desc())
+        .limit(300)
+        .all()
+    )
+    return render_template("mobile_orders.html", orders=orders_rows)
 
 
 @main.route("/gps/ping", methods=["POST"])
@@ -292,12 +306,13 @@ def visit_start(visit_id):
     if not can_manage_visit(visit):
         abort(403)
     latitude, longitude = parse_coordinate(request.form.get("latitude")), parse_coordinate(request.form.get("longitude"))
-    if latitude is None or longitude is None:
+    if (latitude is None or longitude is None) and visit.result != "order":
         flash("Для первого визита разрешите определение геопозиции", "danger")
         return redirect(url_for("main.mobile"))
     visit.status, visit.started_at = "in_progress", visit.started_at or datetime.utcnow()
-    visit.start_latitude, visit.start_longitude = latitude, longitude
-    if visit.customer.latitude is None or visit.customer.longitude is None:
+    if latitude is not None and longitude is not None:
+        visit.start_latitude, visit.start_longitude = latitude, longitude
+    if latitude is not None and longitude is not None and (visit.customer.latitude is None or visit.customer.longitude is None):
         visit.customer.latitude, visit.customer.longitude = latitude, longitude
         visit.customer.gps_captured_at = datetime.utcnow()
         flash("GPS-точка клиента сохранена для следующих маршрутов", "success")
@@ -1018,6 +1033,16 @@ def products():
     return render_template("products.html", products=Product.query.order_by(Product.name).limit(1000).all(), wholesale_prices=wholesale_prices, last_sync=SyncLog.query.order_by(SyncLog.created_at.desc()).first())
 
 
+@main.route("/products/<int:product_id>/toggle", methods=["POST"])
+@manager_required
+def product_toggle(product_id):
+    product = db.get_or_404(Product, product_id)
+    product.is_active = not product.is_active
+    db.session.commit()
+    flash("Товар восстановлен в номенклатуре" if product.is_active else "Товар удалён из активной номенклатуры", "success")
+    return redirect(url_for("main.products"))
+
+
 @main.route("/products/template")
 @manager_required
 def products_template():
@@ -1348,7 +1373,7 @@ def mobile_return_new(order_id):
         abort(403)
     if not order.customer.counterparty:
         flash("Для возврата привяжите торговую точку к контрагенту", "danger")
-        return redirect(url_for("main.mobile"))
+        return redirect(url_for("main.mobile_orders"))
     warehouses_rows = Warehouse.query.filter_by(is_active=True).order_by(Warehouse.name).all()
     returned_rows = (
         db.session.query(SalesReturnItem.product_id, func.coalesce(func.sum(SalesReturnItem.quantity), 0))
@@ -1389,7 +1414,7 @@ def mobile_return_new(order_id):
                 db.session.add(SalesReturnItem(return_id=sales_return.id, product_id=item.product_id, quantity=quantity, price=item.price))
             db.session.commit()
             flash(f"Возврат {sales_return.number} оформлен и передан руководителю", "success")
-            return redirect(url_for("main.mobile"))
+            return redirect(url_for("main.mobile_orders"))
     return render_template("mobile_return.html", order=order, warehouses=warehouses_rows, available=available)
 
 
