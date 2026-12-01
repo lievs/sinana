@@ -31,6 +31,8 @@ from .models import (
     ReceivableTransaction,
     Recipe,
     RecipeItem,
+    RouteTemplate,
+    RouteTemplatePoint,
     SalesReturn,
     SalesReturnItem,
     Setting,
@@ -56,6 +58,7 @@ ALLOWED_CUSTOMER_REGIONS = {
     "Ставропольский край": "2600000000000",
 }
 DADATA_SUGGEST_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address"
+WEEKDAYS = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 PRODUCT_TYPE_ALIASES = {
     "raw": "raw", "сырьё": "raw", "сырье": "raw",
     "semi_finished": "semi_finished", "полуфабрикат": "semi_finished",
@@ -627,6 +630,16 @@ def customer_toggle(customer_id):
     return redirect(url_for("main.customers"))
 
 
+def normalize_route(representative_id, visit_date):
+    visits = Visit.query.filter_by(
+        representative_id=representative_id,
+        visit_date=visit_date,
+    ).order_by(Visit.sequence, Visit.id).all()
+    for sequence, visit in enumerate(visits, 1):
+        visit.sequence = sequence
+    return visits
+
+
 @main.route("/routes", methods=["GET", "POST"])
 @manager_required
 def routes():
@@ -656,7 +669,161 @@ def routes():
     except ValueError:
         route_date = date.today()
     visits = Visit.query.filter_by(visit_date=route_date).order_by(Visit.representative_id, Visit.sequence).all()
-    return render_template("routes.html", representatives=reps, customers=Customer.query.filter_by(is_active=True).order_by(Customer.name).all(), visits=visits, route_date=route_date)
+    return render_template(
+        "routes.html",
+        representatives=reps,
+        customers=Customer.query.filter_by(is_active=True).order_by(Customer.name).all(),
+        visits=visits,
+        route_date=route_date,
+        route_templates=RouteTemplate.query.filter_by(is_active=True).order_by(RouteTemplate.weekday, RouteTemplate.name).all(),
+        weekdays=WEEKDAYS,
+    )
+
+
+@main.route("/routes/visits/<int:visit_id>/move", methods=["POST"])
+@manager_required
+def route_visit_move(visit_id):
+    visit = db.get_or_404(Visit, visit_id)
+    if visit.status != "planned":
+        flash("Начатый или завершённый визит нельзя перемещать", "warning")
+        return redirect(url_for("main.routes", date=visit.visit_date.isoformat()))
+    direction = request.form.get("direction")
+    visits = normalize_route(visit.representative_id, visit.visit_date)
+    current_index = next(index for index, row in enumerate(visits) if row.id == visit.id)
+    target_index = current_index - 1 if direction == "up" else current_index + 1 if direction == "down" else current_index
+    if 0 <= target_index < len(visits) and target_index != current_index:
+        visits.insert(target_index, visits.pop(current_index))
+        for sequence, row in enumerate(visits, 1):
+            row.sequence = sequence
+        db.session.commit()
+        flash("Порядок точек изменён", "success")
+    return redirect(url_for("main.routes", date=visit.visit_date.isoformat()))
+
+
+@main.route("/routes/visits/<int:visit_id>/delete", methods=["POST"])
+@manager_required
+def route_visit_delete(visit_id):
+    visit = db.get_or_404(Visit, visit_id)
+    visit_date, representative_id = visit.visit_date, visit.representative_id
+    if visit.status != "planned":
+        flash("Начатый или завершённый визит нельзя удалить из маршрута", "warning")
+    else:
+        db.session.delete(visit)
+        db.session.flush()
+        normalize_route(representative_id, visit_date)
+        db.session.commit()
+        flash("Точка удалена из маршрута", "success")
+    return redirect(url_for("main.routes", date=visit_date.isoformat()))
+
+
+@main.route("/route-templates", methods=["POST"])
+@manager_required
+def route_template_create():
+    name = (request.form.get("name") or "").strip()
+    representative_id = request.form.get("representative_id", type=int)
+    weekday = request.form.get("weekday", type=int)
+    customer_ids = list(dict.fromkeys(request.form.getlist("customer_ids", type=int)))
+    representative = db.session.get(User, representative_id)
+    if not name or not representative or representative.role != "representative" or weekday not in range(7) or not customer_ids:
+        flash("Укажите название, сотрудника, день недели и точки шаблона", "danger")
+        return redirect(url_for("main.routes"))
+    customers = {row.id: row for row in Customer.query.filter(Customer.id.in_(customer_ids), Customer.is_active.is_(True)).all()}
+    template = RouteTemplate(name=name, weekday=weekday, representative_id=representative.id)
+    for sequence, customer_id in enumerate(customer_ids, 1):
+        if customer_id in customers:
+            template.points.append(RouteTemplatePoint(customer_id=customer_id, sequence=sequence))
+    if not template.points:
+        flash("В шаблоне должна быть хотя бы одна активная точка", "danger")
+    else:
+        db.session.add(template)
+        db.session.commit()
+        flash("Шаблон маршрута создан", "success")
+    return redirect(url_for("main.routes"))
+
+
+@main.route("/route-templates/<int:template_id>/edit", methods=["GET", "POST"])
+@manager_required
+def route_template_edit(template_id):
+    template = db.get_or_404(RouteTemplate, template_id)
+    customers = Customer.query.filter_by(is_active=True).order_by(Customer.name).all()
+    representatives = User.query.filter_by(role="representative", is_active_user=True).order_by(User.full_name).all()
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip()
+        representative = db.session.get(User, request.form.get("representative_id", type=int))
+        weekday = request.form.get("weekday", type=int)
+        selected_ids = list(dict.fromkeys(request.form.getlist("customer_ids", type=int)))
+        valid_ids = {row.id for row in customers}
+        selected_ids = [customer_id for customer_id in selected_ids if customer_id in valid_ids]
+        if not name or not representative or representative.role != "representative" or weekday not in range(7) or not selected_ids:
+            flash("Заполните данные шаблона и выберите хотя бы одну точку", "danger")
+        else:
+            template.name, template.weekday, template.representative_id = name, weekday, representative.id
+            existing = {point.customer_id: point for point in template.points}
+            ordered_ids = sorted(
+                enumerate(selected_ids),
+                key=lambda pair: (request.form.get(f"sequence_{pair[1]}", type=int) or 10000, pair[0]),
+            )
+            for point in list(template.points):
+                if point.customer_id not in selected_ids:
+                    template.points.remove(point)
+            for sequence, (_, customer_id) in enumerate(ordered_ids, 1):
+                point = existing.get(customer_id) or RouteTemplatePoint(customer_id=customer_id)
+                point.sequence = sequence
+                if point not in template.points:
+                    template.points.append(point)
+            db.session.commit()
+            flash("Шаблон маршрута обновлён", "success")
+            return redirect(url_for("main.routes"))
+    point_sequences = {point.customer_id: point.sequence for point in template.points}
+    return render_template(
+        "route_template_edit.html",
+        template=template,
+        customers=customers,
+        representatives=representatives,
+        weekdays=WEEKDAYS,
+        point_sequences=point_sequences,
+    )
+
+
+@main.route("/route-templates/<int:template_id>/apply", methods=["POST"])
+@manager_required
+def route_template_apply(template_id):
+    template = db.get_or_404(RouteTemplate, template_id)
+    try:
+        visit_date = datetime.strptime(request.form.get("visit_date") or "", "%Y-%m-%d").date()
+    except ValueError:
+        visit_date = None
+    if not visit_date or visit_date.weekday() != template.weekday:
+        flash(f"Этот шаблон назначается только на {WEEKDAYS[template.weekday].lower()}", "danger")
+        return redirect(url_for("main.routes", date=(visit_date or date.today()).isoformat()))
+    existing = Visit.query.filter_by(representative_id=template.representative_id, visit_date=visit_date).all()
+    if any(visit.status != "planned" for visit in existing):
+        flash("Нельзя заменить маршрут: один из визитов уже начат или завершён", "warning")
+    else:
+        for visit in existing:
+            db.session.delete(visit)
+        db.session.flush()
+        active_points = [point for point in template.points if point.customer.is_active]
+        for sequence, point in enumerate(active_points, 1):
+            db.session.add(Visit(
+                visit_date=visit_date,
+                sequence=sequence,
+                customer_id=point.customer_id,
+                representative_id=template.representative_id,
+            ))
+        db.session.commit()
+        flash("Маршрут назначен по шаблону", "success")
+    return redirect(url_for("main.routes", date=visit_date.isoformat()))
+
+
+@main.route("/route-templates/<int:template_id>/delete", methods=["POST"])
+@manager_required
+def route_template_delete(template_id):
+    template = db.get_or_404(RouteTemplate, template_id)
+    template.is_active = False
+    db.session.commit()
+    flash("Шаблон маршрута удалён", "success")
+    return redirect(url_for("main.routes"))
 
 
 @main.route("/routes/<int:user_id>/optimize", methods=["POST"])

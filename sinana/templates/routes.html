@@ -1,3 +1,75 @@
-{% extends "base.html" %}{% block title %}Маршруты — SINANA{% endblock %}{% block content %}
-<div class="heading"><div><small>ПЛАНИРОВАНИЕ</small><h1>Маршруты</h1></div><form method="get"><input type="date" name="date" value="{{ route_date.isoformat() }}" onchange="this.form.submit()"></form></div><section class="split"><article class="card"><h2>Добавить точки</h2><form method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Дата<input type="date" name="visit_date" value="{{ route_date.isoformat() }}" required></label><label>Представитель<select name="representative_id" required>{% for rep in representatives %}<option value="{{ rep.id }}">{{ rep.full_name }}</option>{% endfor %}</select></label><div class="check-list">{% for customer in customers %}<label><input type="checkbox" name="customer_ids" value="{{ customer.id }}"> <span>{{ customer.name }}<small>{{ customer.address }}</small></span></label>{% endfor %}</div><button class="primary">Сохранить маршрут</button></form></article><article class="card"><h2>Маршруты на {{ route_date.strftime('%d.%m.%Y') }}</h2>{% for group in visits|groupby('representative_id') %}{% set representative = group.list[0].representative %}<div class="route-group"><div class="heading"><b>{{ representative.full_name }}</b><form method="post" action="{{ url_for('main.route_optimize', user_id=representative.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="visit_date" value="{{ route_date.isoformat() }}"><button>Оптимизировать по GPS</button></form></div>{% for visit in group.list %}<div class="list-row"><span class="sequence">{{ visit.sequence }}</span><div><b>{{ visit.customer.name }}</b><small>{{ visit.customer.address }}</small></div><span class="pill">{{ visit.status }}</span></div>{% endfor %}</div>{% else %}<p>Маршрутов на эту дату нет.</p>{% endfor %}</article></section>
+{% extends "base.html" %}
+{% block title %}Маршруты — SINANA{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/routes.css') }}">
+<div class="heading">
+  <div><small>ПЛАНИРОВАНИЕ</small><h1>Маршруты</h1></div>
+  <form method="get"><input type="date" name="date" value="{{ route_date.isoformat() }}" onchange="this.form.submit()"></form>
+</div>
+<section class="route-layout">
+  <div class="route-sidebar">
+    <article class="card">
+      <h2>Добавить точки на дату</h2>
+      <form method="post" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Дата<input type="date" name="visit_date" value="{{ route_date.isoformat() }}" required></label>
+        <label>Представитель<select name="representative_id" required>{% for rep in representatives %}<option value="{{ rep.id }}">{{ rep.full_name }}</option>{% endfor %}</select></label>
+        <div class="check-list">{% for customer in customers %}<label><input type="checkbox" name="customer_ids" value="{{ customer.id }}"> <span>{{ customer.name }}<small>{{ customer.locality or '' }} · {{ customer.address }}</small></span></label>{% endfor %}</div>
+        <button class="primary">Добавить в маршрут</button>
+      </form>
+    </article>
+    <article class="card">
+      <h2>Новый шаблон</h2>
+      <form method="post" action="{{ url_for('main.route_template_create') }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Название<input name="name" placeholder="Например: Черкесск — центр" required></label>
+        <label>День недели<select name="weekday">{% for weekday in weekdays %}<option value="{{ loop.index0 }}">{{ weekday }}</option>{% endfor %}</select></label>
+        <label>Представитель<select name="representative_id" required>{% for rep in representatives %}<option value="{{ rep.id }}">{{ rep.full_name }}</option>{% endfor %}</select></label>
+        <div class="check-list">{% for customer in customers %}<label><input type="checkbox" name="customer_ids" value="{{ customer.id }}"> <span>{{ customer.name }}<small>{{ customer.locality or '' }} · {{ customer.address }}</small></span></label>{% endfor %}</div>
+        <button class="primary">Сохранить шаблон</button>
+      </form>
+    </article>
+  </div>
+  <div class="route-content">
+    <article class="card">
+      <h2>Маршруты на {{ route_date.strftime('%d.%m.%Y') }} · {{ weekdays[route_date.weekday()] }}</h2>
+      {% for group in visits|groupby('representative_id') %}
+        {% set representative = group.list[0].representative %}
+        <div class="route-group">
+          <div class="heading route-head">
+            <b>{{ representative.full_name }}</b>
+            <form method="post" action="{{ url_for('main.route_optimize', user_id=representative.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="visit_date" value="{{ route_date.isoformat() }}"><button>Оптимизировать по GPS</button></form>
+          </div>
+          {% for visit in group.list %}
+            <div class="list-row route-point">
+              <span class="sequence">{{ visit.sequence }}</span>
+              <div><b>{{ visit.customer.name }}</b><small>{{ visit.customer.locality or '' }} · {{ visit.customer.address }}</small></div>
+              <span class="pill">{{ {'planned':'Запланирован','in_progress':'Идёт визит','completed':'Завершён'}.get(visit.status, visit.status) }}</span>
+              {% if visit.status == 'planned' %}<div class="route-actions">
+                <form method="post" action="{{ url_for('main.route_visit_move', visit_id=visit.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="direction" value="up"><button title="Поднять" {% if loop.first %}disabled{% endif %}>↑</button></form>
+                <form method="post" action="{{ url_for('main.route_visit_move', visit_id=visit.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="direction" value="down"><button title="Опустить" {% if loop.last %}disabled{% endif %}>↓</button></form>
+                <form method="post" action="{{ url_for('main.route_visit_delete', visit_id=visit.id) }}" onsubmit="return confirm('Удалить точку из маршрута?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="danger-button">Удалить</button></form>
+              </div>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}<p>Маршрутов на эту дату нет. Назначьте подходящий шаблон ниже или добавьте точки вручную.</p>{% endfor %}
+    </article>
+    <article class="card">
+      <h2>Шаблоны по дням недели</h2>
+      <div class="template-list">
+        {% for template in route_templates %}
+          <section class="template-card {% if template.weekday == route_date.weekday() %}matching{% endif %}">
+            <div><span class="pill">{{ weekdays[template.weekday] }}</span><h3>{{ template.name }}</h3><p>{{ template.representative.full_name }} · {{ template.points|length }} точек</p></div>
+            <div class="template-actions">
+              {% if template.weekday == route_date.weekday() %}<form method="post" action="{{ url_for('main.route_template_apply', template_id=template.id) }}" onsubmit="return confirm('Назначить шаблон на выбранную дату? Текущий запланированный маршрут сотрудника будет заменён.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="visit_date" value="{{ route_date.isoformat() }}"><button class="primary">Назначить на {{ route_date.strftime('%d.%m') }}</button></form>{% endif %}
+              <a class="button secondary" href="{{ url_for('main.route_template_edit', template_id=template.id) }}">Редактировать</a>
+              <form method="post" action="{{ url_for('main.route_template_delete', template_id=template.id) }}" onsubmit="return confirm('Удалить шаблон?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="danger-button">Удалить</button></form>
+            </div>
+          </section>
+        {% else %}<p>Создайте первый недельный шаблон в форме слева.</p>{% endfor %}
+      </div>
+    </article>
+  </div>
+</section>
 {% endblock %}

@@ -5,7 +5,7 @@ import json
 from openpyxl import Workbook, load_workbook
 
 from sinana import create_app, db
-from sinana.models import Counterparty, Customer, Order, OrderItem, PriceType, Product, ProductPrice, ProductionOrder, ReceivableTransaction, Recipe, RecipeItem, SalesReturn, Setting, StockBalance, User, Visit, Warehouse
+from sinana.models import Counterparty, Customer, Order, OrderItem, PriceType, Product, ProductPrice, ProductionOrder, ReceivableTransaction, Recipe, RecipeItem, RouteTemplate, SalesReturn, Setting, StockBalance, User, Visit, Warehouse
 
 
 def make_app(tmp_path):
@@ -118,6 +118,73 @@ def test_routes_render_for_multiple_representatives(tmp_path):
     page = response.get_data(as_text=True)
     assert "Rep" in page
     assert "Second Rep" in page
+
+
+def test_route_template_can_be_edited_and_assigned(tmp_path):
+    app = make_app(tmp_path)
+    seed(app)
+    client = app.test_client()
+    login(client, "boss")
+    with app.app_context():
+        rep = User.query.filter_by(username="rep").one()
+        first_customer = Customer.query.one()
+        second_customer = Customer(name="Second Shop", address="Second st")
+        db.session.add(second_customer)
+        db.session.commit()
+        rep_id, first_id, second_id = rep.id, first_customer.id, second_customer.id
+    target_date = date.today()
+    response = client.post("/route-templates", data={
+        "csrf_token": "token", "name": "Рабочий шаблон",
+        "weekday": str(target_date.weekday()), "representative_id": str(rep_id),
+        "customer_ids": [str(first_id), str(second_id)],
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        template = RouteTemplate.query.one()
+        template_id = template.id
+        assert [point.customer_id for point in template.points] == [first_id, second_id]
+    assert client.get(f"/route-templates/{template_id}/edit").status_code == 200
+    response = client.post(f"/route-templates/{template_id}/edit", data={
+        "csrf_token": "token", "name": "Обновлённый шаблон",
+        "weekday": str(target_date.weekday()), "representative_id": str(rep_id),
+        "customer_ids": [str(first_id), str(second_id)],
+        f"sequence_{first_id}": "2", f"sequence_{second_id}": "1",
+    })
+    assert response.status_code == 302
+    response = client.post(f"/route-templates/{template_id}/apply", data={
+        "csrf_token": "token", "visit_date": target_date.isoformat(),
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        template = db.session.get(RouteTemplate, template_id)
+        assert template.name == "Обновлённый шаблон"
+        assert [point.customer_id for point in template.points] == [second_id, first_id]
+        visits = Visit.query.filter_by(representative_id=rep_id, visit_date=target_date).order_by(Visit.sequence).all()
+        assert [visit.customer_id for visit in visits] == [second_id, first_id]
+
+
+def test_planned_route_points_can_be_reordered_and_deleted(tmp_path):
+    app = make_app(tmp_path)
+    seed(app)
+    client = app.test_client()
+    login(client, "boss")
+    with app.app_context():
+        rep = User.query.filter_by(username="rep").one()
+        second_customer = Customer(name="Second Shop", address="Second st")
+        db.session.add(second_customer)
+        db.session.flush()
+        second_visit = Visit(visit_date=date.today(), sequence=2, customer_id=second_customer.id, representative_id=rep.id)
+        db.session.add(second_visit)
+        db.session.commit()
+        second_visit_id = second_visit.id
+    assert client.post(f"/routes/visits/{second_visit_id}/move", data={"csrf_token": "token", "direction": "up"}).status_code == 302
+    with app.app_context():
+        assert [visit.customer.name for visit in Visit.query.order_by(Visit.sequence).all()] == ["Second Shop", "Shop"]
+    assert client.post(f"/routes/visits/{second_visit_id}/delete", data={"csrf_token": "token"}).status_code == 302
+    with app.app_context():
+        visits = Visit.query.all()
+        assert len(visits) == 1
+        assert visits[0].sequence == 1
 
 
 def test_first_visit_captures_customer_gps(tmp_path):

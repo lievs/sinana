@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ template.name }} — шаблон маршрута{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/routes.css') }}">
+<div class="heading"><div><small>ШАБЛОН МАРШРУТА</small><h1>{{ template.name }}</h1><p>Отметьте точки и задайте их порядок числами.</p></div><a class="button secondary" href="{{ url_for('main.routes') }}">К маршрутам</a></div>
+<article class="card template-edit-card">
+  <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Название<input name="name" value="{{ template.name }}" required></label>
+    <div class="form-grid">
+      <label>День недели<select name="weekday">{% for weekday in weekdays %}<option value="{{ loop.index0 }}" {% if template.weekday == loop.index0 %}selected{% endif %}>{{ weekday }}</option>{% endfor %}</select></label>
+      <label>Представитель<select name="representative_id">{% for rep in representatives %}<option value="{{ rep.id }}" {% if template.representative_id == rep.id %}selected{% endif %}>{{ rep.full_name }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="template-points">
+      {% for customer in customers %}<label><input type="checkbox" name="customer_ids" value="{{ customer.id }}" {% if customer.id in point_sequences %}checked{% endif %}><span><b>{{ customer.name }}</b><small>{{ customer.locality or '' }} · {{ customer.address }}</small></span><input class="order-input" type="number" min="1" name="sequence_{{ customer.id }}" value="{{ point_sequences.get(customer.id, '') }}" placeholder="№"></label>{% endfor %}
+    </div>
+    <button class="primary">Сохранить изменения</button>
+  </form>
+</article>
+{% endblock %}

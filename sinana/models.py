@@ -73,6 +73,31 @@ class Visit(db.Model):
     representative = db.relationship("User")
 
 
+class RouteTemplate(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(180), nullable=False)
+    weekday = db.Column(db.Integer, nullable=False, index=True)
+    representative_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    representative = db.relationship("User")
+    points = db.relationship(
+        "RouteTemplatePoint",
+        cascade="all, delete-orphan",
+        back_populates="template",
+        order_by="RouteTemplatePoint.sequence",
+    )
+
+
+class RouteTemplatePoint(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    template_id = db.Column(db.Integer, db.ForeignKey("route_template.id"), nullable=False, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customer.id"), nullable=False)
+    sequence = db.Column(db.Integer, nullable=False, default=1)
+    template = db.relationship("RouteTemplate", back_populates="points")
+    customer = db.relationship("Customer")
+    __table_args__ = (db.UniqueConstraint("template_id", "customer_id", name="uq_route_template_customer"),)
+
+
 class Order(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     number = db.Column(db.String(40), unique=True, nullable=False)
