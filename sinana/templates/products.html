@@ -22,7 +22,7 @@
     </form>
   </article>
   <article class="card import-box">
-    <div><h2>Загрузка из Excel</h2><p>Колонки: <b>Штрихкод</b>, <b>Наименование</b>; дополнительно Базовая цена, Оптовая цена, Себестоимость, Единица и Тип.</p></div>
+    <div><h2>Загрузка из Excel</h2><p>Колонки: <b>Штрихкод</b>, <b>Наименование</b>; дополнительно Базовая цена, Оптовая цена, Себестоимость, Единица, Тип и срок годности.</p><p><a class="button" href="{{ url_for('main.products_template') }}">Скачать шаблон Excel</a></p></div>
     <form method="post" enctype="multipart/form-data" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="file" name="file" accept=".xlsx" required><button class="primary">Загрузить</button></form>
   </article>
 </section>

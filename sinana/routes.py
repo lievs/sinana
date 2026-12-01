@@ -1,6 +1,7 @@
 import math
 import os
 import json
+from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from datetime import date, datetime, timedelta
@@ -8,9 +9,10 @@ from decimal import Decimal, InvalidOperation
 from functools import wraps
 from uuid import uuid4
 
-from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
 from sqlalchemy import func
 from werkzeug.utils import secure_filename
 
@@ -54,6 +56,12 @@ ALLOWED_CUSTOMER_REGIONS = {
     "Ставропольский край": "2600000000000",
 }
 DADATA_SUGGEST_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address"
+PRODUCT_TYPE_ALIASES = {
+    "raw": "raw", "сырьё": "raw", "сырье": "raw",
+    "semi_finished": "semi_finished", "полуфабрикат": "semi_finished",
+    "finished": "finished", "готовая продукция": "finished", "готовый товар": "finished",
+    "packaging": "packaging", "упаковка": "packaging",
+}
 
 
 def manager_required(view):
@@ -728,11 +736,12 @@ def products():
             cost_col = next((headers[key] for key in headers if key in {"себестоимость", "cost"}), None)
             unit_col = next((headers[key] for key in headers if key in {"единица", "ед. изм.", "unit"}), None)
             type_col = next((headers[key] for key in headers if key in {"тип", "type"}), None)
+            shelf_life_col = next((headers[key] for key in headers if key in {"срок годности", "срок годности, дней", "shelf_life_days"}), None)
             if barcode_col is None or name_col is None:
                 flash("Нужны колонки «Штрихкод» и «Наименование»", "danger")
             else:
                 count = 0
-                for row in sheet.iter_rows(values_only=True):
+                for row in sheet.iter_rows(min_row=2, values_only=True):
                     barcode, name = barcode_value(row[barcode_col]), str(row[name_col] or "").strip()
                     if not barcode or not name:
                         continue
@@ -744,8 +753,15 @@ def products():
                         product.calculated_cost = decimal_value(row[cost_col])
                     if unit_col is not None:
                         product.unit = normalize_unit(row[unit_col])
-                    if type_col is not None and str(row[type_col] or "").strip() in {"raw", "semi_finished", "finished", "packaging"}:
-                        product.product_type = str(row[type_col]).strip()
+                    if type_col is not None:
+                        product_type = PRODUCT_TYPE_ALIASES.get(str(row[type_col] or "").strip().lower())
+                        if product_type:
+                            product.product_type = product_type
+                    if shelf_life_col is not None and row[shelf_life_col] not in (None, ""):
+                        try:
+                            product.shelf_life_days = max(int(row[shelf_life_col]), 0) or None
+                        except (TypeError, ValueError):
+                            pass
                     product.external_group_id = setting("one_c_product_group_id") or product.external_group_id
                     db.session.add(product)
                     save_product_prices(product, base_price, wholesale_price)
@@ -756,6 +772,49 @@ def products():
     wholesale = PriceType.query.filter_by(name="Оптовая").first()
     wholesale_prices = {row.product_id: row.price for row in ProductPrice.query.filter_by(price_type_id=wholesale.id).all()} if wholesale else {}
     return render_template("products.html", products=Product.query.order_by(Product.name).limit(1000).all(), wholesale_prices=wholesale_prices, last_sync=SyncLog.query.order_by(SyncLog.created_at.desc()).first())
+
+
+@main.route("/products/template")
+@manager_required
+def products_template():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Номенклатура"
+    headers = ["Штрихкод", "Наименование", "Тип", "Единица", "Базовая цена", "Оптовая цена", "Себестоимость", "Срок годности, дней"]
+    sheet.append(headers)
+    sheet.append(["4600000000001", "Пример товара", "Готовая продукция", "шт", 100, 90, 60, 7])
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = "A1:H2"
+    sheet.column_dimensions["A"].width = 20
+    sheet.column_dimensions["B"].width = 36
+    for column in "CDEFGH":
+        sheet.column_dimensions[column].width = 22
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="14211E")
+    sheet["A2"].number_format = "@"
+
+    guide = workbook.create_sheet("Справочник")
+    guide.append(["Поле", "Допустимые значения"])
+    guide.append(["Тип", "Готовая продукция; Сырьё; Полуфабрикат; Упаковка"])
+    guide.append(["Единица", "шт; кг; г"])
+    guide.append(["Обязательные поля", "Штрихкод; Наименование"])
+    guide.append(["Примечание", "Строку с примером можно удалить перед загрузкой."])
+    guide.column_dimensions["A"].width = 24
+    guide.column_dimensions["B"].width = 72
+    for cell in guide[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="14211E")
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name="sinana_products_template.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 
 @main.route("/settings", methods=["GET", "POST"])

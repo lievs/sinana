@@ -2,7 +2,7 @@ from datetime import date
 from io import BytesIO
 import json
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from sinana import create_app, db
 from sinana.models import Counterparty, Customer, Order, OrderItem, PriceType, Product, ProductPrice, ProductionOrder, ReceivableTransaction, Recipe, RecipeItem, SalesReturn, Setting, StockBalance, User, Visit, Warehouse
@@ -47,8 +47,8 @@ def test_excel_stock_and_order_exchange(tmp_path):
     login(client, "boss")
     book = Workbook()
     sheet = book.active
-    sheet.append(["Штрихкод", "Наименование", "Цена"])
-    sheet.append(["460001", "Пирожное", 125])
+    sheet.append(["Штрихкод", "Наименование", "Цена", "Тип", "Срок годности, дней"])
+    sheet.append(["460001", "Пирожное", 125, "Готовая продукция", 5])
     stream = BytesIO()
     book.save(stream)
     stream.seek(0)
@@ -58,6 +58,9 @@ def test_excel_stock_and_order_exchange(tmp_path):
     assert response.json["updated"] == 1
     with app.app_context():
         product = Product.query.filter_by(barcode="460001").one()
+        assert product.product_type == "finished"
+        assert product.shelf_life_days == 5
+        assert Product.query.filter_by(barcode="Штрихкод").first() is None
         customer = Customer.query.one()
         rep = User.query.filter_by(username="rep").one()
         order = Order(number="SIN-TEST", customer_id=customer.id, representative_id=rep.id, total_amount=125)
@@ -71,6 +74,50 @@ def test_excel_stock_and_order_exchange(tmp_path):
         order = Order.query.filter_by(number="SIN-TEST").one()
         assert order.external_number == "ЗК-15"
         assert order.status == "confirmed"
+
+
+def test_product_template_and_cost_are_manager_only(tmp_path):
+    app = make_app(tmp_path)
+    seed(app)
+    client = app.test_client()
+    login(client, "boss")
+    response = client.get("/products/template")
+    assert response.status_code == 200
+    assert "sinana_products_template.xlsx" in response.headers["Content-Disposition"]
+    workbook = load_workbook(BytesIO(response.data), read_only=True)
+    assert [cell.value for cell in next(workbook["Номенклатура"].iter_rows())] == [
+        "Штрихкод", "Наименование", "Тип", "Единица", "Базовая цена",
+        "Оптовая цена", "Себестоимость", "Срок годности, дней",
+    ]
+    client = app.test_client()
+    login(client, "rep")
+    assert client.get("/products").status_code == 403
+    assert client.get("/products/template").status_code == 403
+    assert client.get("/recipes").status_code == 403
+    assert "Себестоимость" not in client.get("/mobile").get_data(as_text=True)
+
+
+def test_routes_render_for_multiple_representatives(tmp_path):
+    app = make_app(tmp_path)
+    seed(app)
+    client = app.test_client()
+    login(client, "boss")
+    with app.app_context():
+        second_rep = User(username="rep2", full_name="Second Rep", role="representative")
+        second_rep.set_password("password123")
+        second_customer = Customer(name="Second Shop", address="Second st")
+        db.session.add_all([second_rep, second_customer])
+        db.session.flush()
+        db.session.add(Visit(
+            visit_date=date.today(), sequence=1, customer_id=second_customer.id,
+            representative_id=second_rep.id,
+        ))
+        db.session.commit()
+    response = client.get(f"/routes?date={date.today().isoformat()}")
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+    assert "Rep" in page
+    assert "Second Rep" in page
 
 
 def test_first_visit_captures_customer_gps(tmp_path):
